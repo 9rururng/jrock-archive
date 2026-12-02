@@ -2,8 +2,8 @@
 /* ==================================================
    직일동 J-rock 소모임
    app.js
-   STEP 34-1-F-3
-   Version 1.2.4
+   Version 1.2.5
+   STEP 34-2-D-2
 ================================================== */
 
 "use strict";
@@ -11,11 +11,8 @@
 (() => {
 
   const SITE_NAME = "직일동 J-rock 소모임";
-
   const API_URL = window.CONFIG?.API_URL;
-
   const $ = id => document.getElementById(id);
-
   const app = $("app");
   const dialog = $("dialog");
   const modalContent = $("modalContent");
@@ -25,18 +22,16 @@
     adminToken: sessionStorage.getItem("jrock_admin_token") || "",
     nickname: sessionStorage.getItem("jrock_nickname") || "",
     memberId: sessionStorage.getItem("jrock_member_id") || "",
-
     page: "home",
     pageVersion: 0,
     modalVersion: 0,
     authVersion: 0,
     filterVersion: 0,
-
+    adminVersion: 0,
     year: Number(new Intl.DateTimeFormat("en", {
       year: "numeric",
       timeZone: "Asia/Seoul"
     }).format(new Date())),
-
     videos: new Map(),
     ownVideos: new Map(),
     members: [],
@@ -48,25 +43,28 @@
     mentionVersion: 0,
     mentionTimer: null,
     mentionRange: null,
-
     videoId: "",
     replyId: "",
     editId: "",
     unread: 0,
     notificationOffset: 0,
     adminOffset: 0,
+    adminTab: "members",
     polling: false,
     writing: false,
-    adminTab: "members",
+    revalidating: false,
+    likeLocks: new Set(),
     toastTimer: null
   };
-
 
   /* ================================================
      01. UTILITIES
   ================================================ */
 
   const str = value => String(value ?? "");
+  const arr = value => Array.isArray(value) ? value : [];
+  const num = value => Number.isFinite(Number(value))
+    ? Number(value) : 0;
 
   const esc = value => str(value).replace(
     /[&<>"']/g,
@@ -79,19 +77,11 @@
     })[c]
   );
 
-  const arr = value => Array.isArray(value) ? value : [];
+  const list = (data, key) =>
+    Array.isArray(data) ? data : arr(data?.[key]);
 
-  const num = value => Number.isFinite(Number(value))
-    ? Number(value)
-    : 0;
-
-  const clamp = value => Math.max(
-    0, Math.min(100, num(value))
-  );
-
-  const list = (data, key) => Array.isArray(data)
-    ? data
-    : arr(data?.[key]);
+  const clamp = value =>
+    Math.max(0, Math.min(100, num(value)));
 
   function today() {
     return new Intl.DateTimeFormat("sv-SE", {
@@ -103,23 +93,22 @@
   }
 
   function dateLabel(value) {
+    if (!value) return "";
+
     const d = new Date(value);
 
-    if (!Number.isFinite(d.getTime())) {
-      return str(value).slice(0, 10);
-    }
-
-    return new Intl.DateTimeFormat("sv-SE", {
-      timeZone: "Asia/Seoul",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    }).format(d).replace(/-/g, ".");
+    return Number.isFinite(d.getTime())
+      ? new Intl.DateTimeFormat("sv-SE", {
+          timeZone: "Asia/Seoul",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit"
+        }).format(d).replace(/-/g, ".")
+      : str(value).slice(0, 10);
   }
 
   function shortText(value, length = 20) {
     const chars = Array.from(str(value));
-
     return chars.length > length
       ? chars.slice(0, length).join("") + "…"
       : chars.join("");
@@ -128,20 +117,23 @@
   function safeUrl(value) {
     try {
       const url = new URL(str(value));
-
       return ["https:", "http:"].includes(url.protocol)
-        ? url.href
-        : "";
+        ? url.href : "";
     } catch {
       return "";
     }
   }
 
   function youtubeId(value) {
-    try {
-      const url = new URL(value);
-      const host = url.hostname.toLowerCase();
+    const raw = str(value).trim();
 
+    if (/^[A-Za-z0-9_-]{11}$/.test(raw)) {
+      return raw;
+    }
+
+    try {
+      const url = new URL(raw);
+      const host = url.hostname.toLowerCase();
       let id = "";
 
       if (host === "youtu.be") {
@@ -154,7 +146,6 @@
         "youtube-nocookie.com",
         "www.youtube-nocookie.com"
       ].includes(host)) {
-
         id = url.searchParams.get("v") || "";
 
         if (!id && /^\/(shorts|live|embed)\//.test(url.pathname)) {
@@ -163,9 +154,7 @@
       }
 
       return /^[A-Za-z0-9_-]{11}$/.test(id)
-        ? id
-        : "";
-
+        ? id : "";
     } catch {
       return "";
     }
@@ -192,9 +181,7 @@
           url.hostname === "ytimg.com" ||
           url.hostname.endsWith(".ytimg.com")
         )
-      ) {
-        return url.href;
-      }
+      ) return url.href;
     } catch {}
 
     return "";
@@ -202,26 +189,29 @@
 
   function videoTitle(video) {
     return (
-      metadataFresh(video)
-        ? video.youtube_title
-        : ""
+      metadataFresh(video) ? video.youtube_title : ""
     ) || video.song_title || "등록 영상";
   }
 
   function durationLabel(value) {
-    const match = str(value).match(
+    const m = str(value).match(
       /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/
     );
 
-    if (!match) return "";
+    if (!m) return "";
 
-    const h = num(match[1]);
-    const m = num(match[2]);
-    const s = num(match[3]);
+    const h = num(m[1]);
+    const min = num(m[2]);
+    const sec = String(num(m[3])).padStart(2, "0");
 
     return h
-      ? `${h}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`
-      : `${m}:${String(s).padStart(2,"0")}`;
+      ? `${h}:${String(min).padStart(2, "0")}:${sec}`
+      : `${min}:${sec}`;
+  }
+
+  function videoType(video) {
+    return str(video.type).toLowerCase() === "assignment"
+      ? "assignment" : "practice";
   }
 
   function icon(name, size = 18) {
@@ -237,7 +227,7 @@
       play: '<path d="m8 5 12 7-12 7z"/>',
       user: '<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>',
       comment: '<path d="M21 11a9 9 0 0 1-9 9H3l2-5a9 9 0 1 1 16-4Z"/>',
-      link: '<path d="m10 13 4-4M8 16l-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0M13 8l2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0" transform="translate(1 0)"/>',
+      link: '<path d="M10 13l4-4M8 16l-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0M13 8l2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0"/>',
       left: '<path d="m15 5-7 7 7 7"/>',
       right: '<path d="m9 5 7 7-7 7"/>',
       alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 17h.01"/>'
@@ -258,6 +248,10 @@
     </button>`;
   }
 
+  function idAttr(id) {
+    return `data-id="${esc(id)}"`;
+  }
+
   function loading(message = "데이터를 불러오는 중입니다.") {
     return `<div class="loading-state">
       <div class="spinner"></div>
@@ -272,7 +266,7 @@
   function errorHtml(error) {
     return `<div class="error-state">
       ${icon("alert", 28)}
-      <strong class="error-title">데이터를 불러오지 못했습니다.</strong>
+      <strong class="error-title">요청을 처리하지 못했습니다.</strong>
       <p>${esc(error?.message || error)}</p>
       ${button("다시 시도", "refresh")}
     </div>`;
@@ -280,9 +274,9 @@
 
   function toast(message, type = "") {
     const el = $("toast");
+    if (!el) return;
 
     clearTimeout(S.toastTimer);
-
     el.textContent = str(message);
     el.className = `toast show ${type}`;
 
@@ -312,27 +306,46 @@
     </section>`;
   }
 
-
   /* ================================================
      02. API CLIENT
   ================================================ */
 
-  async function api(action, data = {}, mode = "read") {
+  function isSessionError(message) {
+    return [
+      "로그인이 필요합니다.",
+      "관리자 로그인이 필요합니다.",
+      "로그인 세션이 만료되었습니다.",
+      "세션이 만료되었습니다.",
+      "다시 로그인해주세요.",
+      "잘못된 인증 정보입니다."
+    ].includes(str(message).trim());
+  }
 
+  async function api(action, data = {}, mode = "read") {
     if (!API_URL) {
       throw new Error("config.js의 API_URL을 확인해주세요.");
     }
 
     const authVersion = S.authVersion;
+    const useGet = mode === "read" && !S.memberToken;
+
+    const token = mode === "admin"
+      ? S.adminToken
+      : mode === "auth"
+        ? ""
+        : S.memberToken;
+
+    if (
+      ["member", "admin"].includes(mode) &&
+      !token
+    ) {
+      throw new Error("로그인이 필요합니다.");
+    }
 
     let response;
 
-    const useGet = mode === "read" && !S.memberToken;
-
     if (useGet) {
-
       const url = new URL(API_URL);
-
       url.searchParams.set("action", action);
 
       Object.entries(data).forEach(([key, value]) => {
@@ -346,32 +359,13 @@
         cache: "no-store",
         credentials: "omit"
       });
-
     } else {
-
-      const token = mode === "admin"
-        ? S.adminToken
-        : mode === "auth"
-          ? ""
-          : S.memberToken;
-
-      if (
-        (mode === "member" || mode === "admin") &&
-        !token
-      ) {
-        throw new Error("로그인이 필요합니다.");
-      }
-
       response = await fetch(API_URL, {
         method: "POST",
         headers: {
           "Content-Type": "text/plain;charset=UTF-8"
         },
-        body: JSON.stringify({
-          action,
-          token,
-          data
-        }),
+        body: JSON.stringify({ action, token, data }),
         cache: "no-store",
         credentials: "omit",
         redirect: "follow"
@@ -399,29 +393,33 @@
     }
 
     if (!result.success) {
-      throw new Error(
-        result.message || "요청을 처리하지 못했습니다."
-      );
+      const message = result.message ||
+        "요청을 처리하지 못했습니다.";
+
+      if (token && mode !== "auth" && isSessionError(message)) {
+        expireSession(mode === "admin" ? "admin" : "member");
+      }
+
+      throw new Error(message);
     }
 
     return result.data;
   }
 
-  const read = (action, data) =>
+  const read = (action, data = {}) =>
     api(action, data, "read");
 
-  const member = (action, data) =>
+  const member = (action, data = {}) =>
     api(action, data, "member");
 
-  const admin = (action, data) =>
+  const admin = (action, data = {}) =>
     api(action, data, "admin");
 
-  const auth = (action, data) =>
+  const auth = (action, data = {}) =>
     api(action, data, "auth");
 
-
   /* ================================================
-     03. AUTHENTICATION STATE
+     03. AUTHENTICATION
   ================================================ */
 
   function clearPrivateData() {
@@ -429,10 +427,12 @@
     S.pageVersion++;
     S.modalVersion++;
     S.filterVersion++;
+    S.adminVersion++;
     S.mentionVersion++;
 
     S.videos.clear();
     S.ownVideos.clear();
+    S.likeLocks.clear();
     S.comments = [];
     S.members = [];
     S.adminMembers = [];
@@ -446,9 +446,11 @@
   function setMemberSession(result) {
     clearPrivateData();
 
+    const profile = result.member || result;
+
     S.memberToken = str(result.token);
-    S.nickname = str(result.nickname);
-    S.memberId = str(result.member_id);
+    S.nickname = str(profile.nickname);
+    S.memberId = str(profile.member_id);
 
     sessionStorage.setItem("jrock_token", S.memberToken);
     sessionStorage.setItem("jrock_nickname", S.nickname);
@@ -472,7 +474,6 @@
 
   function setAdminSession(token) {
     clearPrivateData();
-
     S.adminToken = str(token);
 
     sessionStorage.setItem(
@@ -482,21 +483,33 @@
 
   function clearAdminSession() {
     S.adminToken = "";
-
     sessionStorage.removeItem("jrock_admin_token");
 
     clearPrivateData();
     renderHeader();
   }
 
+  function expireSession(role) {
+    if (role === "admin") {
+      clearAdminSession();
+    } else {
+      clearMemberSession();
+    }
+
+    toast("로그인 세션이 만료되었습니다.", "error");
+    render();
+  }
+
   function renderHeader() {
-    $("headerActions").innerHTML = S.memberToken
+    const target = $("headerActions");
+    if (!target) return;
+
+    target.innerHTML = S.memberToken
       ? `<button class="icon-button notification-button"
           type="button" data-action="notifications"
           aria-label="알림">
           ${icon("bell", 21)}
-          <span id="unreadBadge"
-            class="unread-badge"
+          <span id="unreadBadge" class="unread-badge"
             ${S.unread ? "" : "hidden"}>
             ${S.unread > 99 ? "99+" : S.unread}
           </span>
@@ -515,13 +528,12 @@
 
   async function logout() {
     try {
-      await member("logout", {});
+      await member("logout");
     } finally {
       clearMemberSession();
       navigate("home");
     }
   }
-
 
   /* ================================================
      04. MODAL
@@ -529,7 +541,6 @@
 
   function resetCommunity() {
     clearTimeout(S.mentionTimer);
-
     S.mentionVersion++;
     S.videoId = "";
     S.replyId = "";
@@ -546,9 +557,7 @@
 
     modalContent.innerHTML = html;
 
-    if (!dialog.open) {
-      dialog.showModal();
-    }
+    if (!dialog.open) dialog.showModal();
 
     document.body.classList.add("modal-open");
     dialog.scrollTop = 0;
@@ -560,42 +569,48 @@
     S.modalVersion++;
     resetCommunity();
 
-    if (dialog.open) {
-      dialog.close();
-    }
+    if (dialog.open) dialog.close();
 
     modalContent.innerHTML = "";
     document.body.classList.remove("modal-open");
   }
-
-  dialog.addEventListener("cancel", event => {
-    event.preventDefault();
-    closeModal();
-  });
-
-  dialog.addEventListener("click", event => {
-    if (event.target === dialog) {
-      closeModal();
-    }
-  });
 
   function modalTitle(title, description = "") {
     return `<h2 class="modal-title">${esc(title)}</h2>
       <p class="modal-description">${esc(description)}</p>`;
   }
 
+  function modalError(error, version) {
+    if (version !== S.modalVersion) return;
+
+    modalContent.innerHTML = `
+      <div class="error-state">
+        ${icon("alert", 28)}
+        <p>${esc(error.message)}</p>
+        ${button("닫기", "closeModal")}
+      </div>`;
+  }
+
+  dialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    if (!S.writing) closeModal();
+  });
+
+  dialog.addEventListener("click", event => {
+    if (event.target === dialog && !S.writing) {
+      closeModal();
+    }
+  });
 
   /* ================================================
      05. FORM HELPERS
   ================================================ */
 
   function field(label, name, value = "", options = {}) {
-    const type = options.type || "text";
-
     return `<div class="field">
       <label>${esc(label)}
         <input name="${esc(name)}"
-          type="${esc(type)}"
+          type="${esc(options.type || "text")}"
           value="${esc(value)}"
           placeholder="${esc(options.placeholder || "")}"
           ${options.required ? "required" : ""}
@@ -613,8 +628,7 @@
   function textareaField(label, name, value = "", max = 500) {
     return `<div class="field">
       <label>${esc(label)}
-        <textarea name="${esc(name)}"
-          data-max="${max}"
+        <textarea name="${esc(name)}" data-max="${max}"
           placeholder="내용을 입력해주세요.">${esc(value)}</textarea>
       </label>
       <span class="char-count">
@@ -627,12 +641,12 @@
     return `<div class="field">
       <label>${esc(label)}
         <select name="${esc(name)}">
-          ${options.map(option =>
-            `<option value="${esc(option.value)}"
+          ${options.map(option => `
+            <option value="${esc(option.value)}"
               ${str(option.value) === str(selected) ? "selected" : ""}>
               ${esc(option.label)}
-            </option>`
-          ).join("")}
+            </option>
+          `).join("")}
         </select>
       </label>
     </div>`;
@@ -659,15 +673,12 @@
     return selectField("영상 공개 범위", "visibility", [
       { value: "MEMBERS", label: "회원 공개" },
       { value: "PUBLIC", label: "전체 공개" }
-    ], value);
+    ], value === "PUBLIC" ? "PUBLIC" : "MEMBERS");
   }
 
   function videoFields(video = {}) {
     return field("YouTube URL", "youtube_url",
-      video.youtube_url, {
-        type: "url",
-        max: 2048
-      }) +
+      video.youtube_url, { type: "url", max: 2048 }) +
 
       field("외부 링크", "external_url",
         video.external_url, {
@@ -677,17 +688,13 @@
         }) +
 
       textareaField("메모", "memo", video.memo, 500) +
-
-      visibilityField(video.visibility || "MEMBERS");
+      visibilityField(video.visibility);
   }
 
   function validateForm(data, element) {
-
     element.querySelectorAll("[data-max]").forEach(input => {
       if (Array.from(input.value).length > num(input.dataset.max)) {
-        throw new Error(
-          `${input.dataset.max}자 이내로 입력해주세요.`
-        );
+        throw new Error(`${input.dataset.max}자 이내로 입력해주세요.`);
       }
     });
 
@@ -695,27 +702,35 @@
       throw new Error("PIN 확인이 일치하지 않습니다.");
     }
 
-    if ("new_pin_confirm" in data &&
-        data.new_pin !== data.new_pin_confirm) {
+    if (
+      "new_pin_confirm" in data &&
+      data.new_pin !== data.new_pin_confirm
+    ) {
       throw new Error("새 PIN 확인이 일치하지 않습니다.");
     }
 
-    if (data.pin === "000000" &&
-        element.dataset.form === "register") {
+    if (
+      data.new_pin === "000000" ||
+      (
+        element.dataset.form === "register" &&
+        data.pin === "000000"
+      )
+    ) {
       throw new Error("초기 PIN과 다른 PIN을 설정해주세요.");
     }
 
-    if (data.new_pin === "000000") {
-      throw new Error("000000은 사용할 수 없습니다.");
-    }
-
     if ("youtube_url" in data) {
-      if (!data.youtube_url.trim() &&
-          !data.external_url.trim()) {
+      data.youtube_url = str(data.youtube_url).trim();
+      data.external_url = str(data.external_url).trim();
+
+      if (!data.youtube_url && !data.external_url) {
         throw new Error("영상 링크를 하나 이상 입력해주세요.");
       }
 
-      if (data.youtube_url && !youtubeId(data.youtube_url)) {
+      if (
+        data.youtube_url &&
+        (!safeUrl(data.youtube_url) || !youtubeId(data.youtube_url))
+      ) {
         throw new Error("YouTube 영상 주소를 확인해주세요.");
       }
 
@@ -724,16 +739,17 @@
       }
     }
 
-    if (data.return_date &&
-        data.start_date &&
-        data.return_date <= data.start_date) {
+    if (
+      data.return_date &&
+      data.start_date &&
+      data.return_date <= data.start_date
+    ) {
       throw new Error("복귀일은 활동 중단일 이후여야 합니다.");
     }
   }
 
-
   /* ================================================
-     06. LOGIN / REGISTER / CHANGE PIN
+     06. LOGIN / REGISTER
   ================================================ */
 
   function openLogin() {
@@ -770,14 +786,10 @@
           required: true, pin: true
         }) +
         field("새 PIN", "pin", "", {
-          required: true,
-          pin: true,
-          type: "password"
+          required: true, pin: true, type: "password"
         }) +
         field("새 PIN 확인", "pin_confirm", "", {
-          required: true,
-          pin: true,
-          type: "password"
+          required: true, pin: true, type: "password"
         }),
         "PIN 설정"
       )}
@@ -805,31 +817,32 @@
     );
   }
 
-
   /* ================================================
      07. STATUS DISPLAY
   ================================================ */
 
   const STATUS = {
-    ON_TIME: ["check", "정상 완료"],
-    LATE: ["check", "지각 완료"],
-    INCOMPLETE: ["x", "미완료"],
-    PAUSED: ["moon", "활동 중단"],
-    WITHDRAWN: ["minus", "탈퇴"],
-    NOT_MEMBER: ["minus", "집계 제외"],
-    FUTURE: ["minus", "예정"],
-    UNKNOWN: ["minus", "기록 없음"],
-    REVIEW: ["alert", "확인 필요"]
+    ON_TIME: ["check", "정상 완료", "#50E35B"],
+    LATE: ["check", "지각 완료", "#E7A66B"],
+    INCOMPLETE: ["x", "미완료", "#626262"],
+    PAUSED: ["moon", "활동 중단", "#9A8CD4"],
+    WITHDRAWN: ["minus", "탈퇴", "#444444"],
+    NOT_MEMBER: ["minus", "집계 제외", "#444444"],
+    FUTURE: ["minus", "예정", "#444444"],
+    UNKNOWN: ["minus", "기록 없음", "#444444"],
+    REVIEW: ["alert", "확인 필요", "#E7A66B"]
   };
 
   function statusMark(value) {
-    const status = STATUS[value] ? value : "UNKNOWN";
+    const status = Object.hasOwn(STATUS, value)
+      ? value : "UNKNOWN";
+
     const item = STATUS[status];
 
     return `<span class="status-mark"
       data-status="${status}"
-      title="${item[1]}"
-      aria-label="${item[1]}">
+      style="color:${item[2]};background:#171717"
+      title="${item[1]}" aria-label="${item[1]}">
       ${icon(item[0], 18)}
     </span>`;
   }
@@ -858,10 +871,12 @@
   function stat(label, value, cls = "") {
     return `<div class="stat-card">
       <span class="stat-label">${esc(label)}</span>
-      <strong class="stat-value ${cls}">${esc(value)}</strong>
+      <strong class="stat-value ${cls}"
+        ${cls === "green" ? 'style="color:#50E35B"' : ""}>
+        ${esc(value)}
+      </strong>
     </div>`;
   }
-
 
   /* ================================================
      08. VIDEO CARD
@@ -877,13 +892,11 @@
 
   function likeButton(type, item) {
     const id = type === "video"
-      ? item.video_id
-      : item.comment_id;
+      ? item.video_id : item.comment_id;
 
     return `<button type="button"
       class="like-button ${item.liked_by_me ? "liked" : ""}"
-      data-action="like"
-      data-kind="${type}"
+      data-action="like" data-kind="${type}"
       data-id="${esc(id)}"
       data-liked="${item.liked_by_me ? "true" : "false"}"
       aria-pressed="${item.liked_by_me ? "true" : "false"}"
@@ -904,19 +917,13 @@
 
   function videoCard(video, own = false) {
     const id = esc(video.video_id);
-
-    const type = video.type === "assignment"
-      ? "assignment"
-      : "practice";
-
+    const type = videoType(video);
     const image = thumbnail(video);
 
     const duration = metadataFresh(video)
-      ? durationLabel(video.duration)
-      : "";
+      ? durationLabel(video.duration) : "";
 
     return `<article class="video-card ${type}" data-type="${type}">
-
       <div class="video-card-header">
         <button type="button"
           class="video-nickname ${type} button-ghost"
@@ -925,16 +932,11 @@
           data-id="${esc(video.member_id)}">
           ${esc(video.nickname || "회원")}
         </button>
-
-        <span class="video-type ${type}">
-          ${type.toUpperCase()}
-        </span>
+        <span class="video-type ${type}">${type.toUpperCase()}</span>
       </div>
 
-      <button type="button"
-        class="video-thumbnail"
-        data-action="openVideo"
-        data-id="${id}"
+      <button type="button" class="video-thumbnail"
+        data-action="openVideo" data-id="${id}"
         aria-label="${esc(videoTitle(video))}">
 
         ${image
@@ -956,10 +958,7 @@
 
       <div class="video-card-body"
         data-action="openVideo" data-id="${id}">
-
-        <strong class="video-title">
-          ${esc(videoTitle(video))}
-        </strong>
+        <strong class="video-title">${esc(videoTitle(video))}</strong>
 
         ${video.song_title
           ? `<span class="video-song">${esc(video.song_title)}</span>`
@@ -970,13 +969,13 @@
           : ""}
 
         ${video.memo
-          ? `<span class="video-memo">${esc(shortText(video.memo, 20))}</span>`
+          ? `<span class="video-memo">${esc(shortText(video.memo))}</span>`
           : ""}
 
         ${own
           ? `<div class="button-group" style="margin-top:auto">
-              ${button("수정", "editVideo", `data-id="${id}"`, "button-small")}
-              ${button("삭제", "deleteVideo", `data-id="${id}"`, "button-small button-danger")}
+              ${button("수정", "editVideo", idAttr(video.video_id), "button-small")}
+              ${button("삭제", "deleteVideo", idAttr(video.video_id), "button-small button-danger")}
             </div>`
           : ""}
       </div>
@@ -988,68 +987,94 @@
           ${likeButton("video", video)}
         </div>
       </div>
-
     </article>`;
   }
 
   function videoGrid(videos, own = false) {
     return videos.length
       ? `<div class="video-grid">
-          ${videos.map(video => videoCard(video, own)).join("")}
+          ${videos.map(v => videoCard(v, own)).join("")}
         </div>`
       : empty("등록된 영상이 없습니다.");
   }
-
 
   /* ================================================
      09. HOME
   ================================================ */
 
+  function memberStatus(m) {
+    return m.display_status ||
+      m.submission_status ||
+      m.completion_status ||
+      (
+        m.activity_status === "PAUSED"
+          ? "PAUSED" : m.status
+      ) || "UNKNOWN";
+  }
+
   async function homePage(version) {
-    const data = await read("home", {});
+    const data = await read("home");
 
     if (version !== S.pageVersion) return;
 
-    const members = arr(data.members);
-    const videos = arr(data.recent_videos);
+    const members = arr(data.members).filter(
+      m => m.activity_status !== "WITHDRAWN"
+    );
 
+    const videos = arr(data.recent_videos);
     rememberVideos(videos);
 
-    const month = new Date(
-      num(data.year),
-      num(data.month) - 1,
-      1
-    ).toLocaleString("en", {
-      month: "long"
-    }).toUpperCase();
+    const year = num(data.year) || num(today().slice(0, 4));
+    const monthNumber = num(data.month) || num(today().slice(5, 7));
 
-    const rate = clamp(data.completion_rate);
+    const month = new Date(year, monthNumber - 1, 1)
+      .toLocaleString("en", { month: "long" })
+      .toUpperCase();
+
+    const onTime = num(data.on_time_members ??
+      members.filter(m => memberStatus(m) === "ON_TIME").length);
+
+    const late = num(data.late_members ??
+      members.filter(m => memberStatus(m) === "LATE").length);
+
+    const paused = num(data.paused_members ??
+      members.filter(m => memberStatus(m) === "PAUSED").length);
+
+    const incomplete = num(data.incomplete_members ??
+      members.filter(m => memberStatus(m) === "INCOMPLETE").length);
+
+    const completed = num(data.completed_members ?? onTime + late);
+    const total = num(data.total_members ?? members.length - paused);
+
+    const rate = clamp(
+      data.completion_rate ??
+      (total ? completed / total * 100 : 0)
+    );
 
     app.innerHTML = `
-
       <section class="home-hero">
         <span class="eyebrow">MONTHLY CHALLENGE</span>
-        <h1 class="monthly-title">
-          ${esc(month)} ${num(data.year)}
-        </h1>
+        <h1 class="monthly-title">${esc(month)} ${year}</h1>
 
         <div class="monthly-summary">
           <div>
             <span class="muted small">월간 과제 완료 현황</span>
-            <h2>${num(data.completed_members)} / ${num(data.total_members)} MEMBERS</h2>
+            <h2>${completed} / ${total} MEMBERS</h2>
           </div>
-          <strong class="completion-rate">${rate}%</strong>
+          <strong class="completion-rate"
+            style="color:#50E35B">${Number(rate.toFixed(1))}%</strong>
         </div>
 
         <div class="progress-track">
-          <div class="progress-fill" style="width:${rate}%"></div>
+          <div class="progress-fill"
+            style="width:${rate}%;background:#50E35B"></div>
         </div>
 
         <div class="stats-grid">
-          ${stat("정상 완료", num(data.on_time_members), "green")}
-          ${stat("지각 완료", num(data.late_members), "late")}
-          ${stat("미완료", num(data.incomplete_members))}
-          ${stat("활동 중단", num(data.paused_members), "paused")}
+          ${stat("정상 완료", onTime, "green")}
+          ${stat("지각 완료", late, "late")}
+          ${stat("미완료", incomplete)}
+          ${stat("활동 중단", paused, "paused")}
         </div>
       </section>
 
@@ -1057,9 +1082,8 @@
         <div class="member-grid">
           ${members.map(m => `
             <button type="button" class="member-card"
-              data-action="openMember"
-              data-id="${esc(m.member_id)}">
-              ${statusMark(m.display_status || m.submission_status)}
+              data-action="openMember" ${idAttr(m.member_id)}>
+              ${statusMark(memberStatus(m))}
               <span class="member-name">${esc(m.nickname)}</span>
             </button>
           `).join("")}
@@ -1074,83 +1098,77 @@
             과제 곡 목록 보기
           </summary>
 
-          <div class="challenge-list" style="margin-top:10px">
-            ${members.filter(m => m.song_title).map(m => `
-              <div class="challenge-row">
-                <button type="button"
-                  class="comment-action truncate"
-                  data-action="openMember"
-                  data-id="${esc(m.member_id)}">
+          <div class="challenge-list"
+            style="margin-top:10px;max-height:360px;overflow:auto">
+            ${members.map(m => {
+              const song = m.song_title || m.challenge?.song_title;
+              const artist = m.artist || m.challenge?.artist;
+
+              if (!song) return "";
+
+              return `<div class="challenge-row">
+                <button type="button" class="comment-action truncate"
+                  data-action="openMember" ${idAttr(m.member_id)}>
                   ${esc(m.nickname)}
                 </button>
 
-                <button type="button"
-                  class="challenge-song"
+                <button type="button" class="challenge-song"
                   style="background:none;border:0;text-align:left;padding:0"
                   data-action="relatedVideos"
-                  data-id="${esc(m.member_id)}"
-                  data-year="${num(data.year)}"
-                  data-month="${num(data.month)}"
-                  data-song="${esc(m.song_title)}">
-                  ${esc(m.song_title)}
+                  ${idAttr(m.member_id)}
+                  data-year="${year}"
+                  data-month="${monthNumber}"
+                  data-song="${esc(song)}">
+                  ${esc(song)}
                 </button>
 
-                <span class="challenge-artist">${esc(m.artist)}</span>
-                ${statusMark(m.display_status || m.submission_status)}
-              </div>
-            `).join("") || empty("등록된 과제 곡이 없습니다.")}
+                <span class="challenge-artist">${esc(artist)}</span>
+                ${statusMark(memberStatus(m))}
+              </div>`;
+            }).join("") || empty("등록된 과제 곡이 없습니다.")}
           </div>
         </details>
       `)}
 
-      ${section("RECENT VIDEOS",
-        videoGrid(videos),
+      ${section("RECENT VIDEOS", videoGrid(videos),
         button("전체 보기", "goVideo", "", "button-small button-outline")
       )}
     `;
   }
-
 
   /* ================================================
      10. VIDEO PAGE / FILTERS
   ================================================ */
 
   function yearOptions(selected, includeAll = false) {
-    const current = Number(today().slice(0, 4));
+    const current = num(today().slice(0, 4));
 
     const years = Array.from(
-      { length: 12 },
+      { length: current - 1899 },
       (_, i) => current - i
     );
-
-    if (!years.includes(Number(selected)) && selected) {
-      years.push(Number(selected));
-    }
 
     return (includeAll
       ? '<option value="">전체 연도</option>'
       : "") +
 
       years.map(year => `<option value="${year}"
-        ${Number(selected) === year ? "selected" : ""}>
+        ${num(selected) === year ? "selected" : ""}>
         ${year}
       </option>`).join("");
   }
 
   async function videoPage(version) {
-    const result = await read("members", {});
+    const result = await read("members");
 
     if (version !== S.pageVersion) return;
 
     S.members = list(result, "members");
 
     app.innerHTML = heading(
-      "VIDEO",
-      "소모임의 과제 및 연습 영상 아카이브"
+      "VIDEO", "소모임의 과제 및 연습 영상 아카이브"
     ) + `
-
       <div class="filter-bar" id="videoFilters">
-
         <select id="filterType" aria-label="영상 종류">
           <option value="">전체 영상</option>
           <option value="assignment">ASSIGNMENT</option>
@@ -1177,7 +1195,6 @@
             </option>
           `).join("")}
         </select>
-
       </div>
 
       <p class="result-count" id="videoCount"></p>
@@ -1189,7 +1206,6 @@
 
   async function filterVideos() {
     const target = $("videoResults");
-
     if (!target) return;
 
     const version = ++S.filterVersion;
@@ -1212,62 +1228,58 @@
 
       const videos = list(result, "videos");
 
+      S.videos.clear();
       rememberVideos(videos);
 
       $("videoCount").textContent = `${videos.length} VIDEOS`;
       target.innerHTML = videoGrid(videos);
-
     } catch (error) {
-      if (version === S.filterVersion &&
-          pageVersion === S.pageVersion) {
+      if (
+        version === S.filterVersion &&
+        pageVersion === S.pageVersion
+      ) {
         target.innerHTML = errorHtml(error);
       }
     }
   }
 
-  async function openRelated(buttonEl) {
-    const version = showModal(
-      modalTitle(buttonEl.dataset.song || "RELATED VIDEOS") +
-      loading()
-    );
+  async function openRelated(el) {
+    const title = el.dataset.song || "RELATED VIDEOS";
+    const version = showModal(modalTitle(title) + loading());
 
     try {
       const result = await read("videos", {
-        member_id: buttonEl.dataset.id,
-        year: buttonEl.dataset.year,
-        month: buttonEl.dataset.month,
+        member_id: el.dataset.id,
+        year: el.dataset.year,
+        month: el.dataset.month,
         type: "assignment"
       });
 
       if (version !== S.modalVersion) return;
 
       const videos = list(result, "videos");
-
       rememberVideos(videos);
 
       modalContent.innerHTML =
-        modalTitle(buttonEl.dataset.song || "RELATED VIDEOS") +
-        videoGrid(videos);
-
+        modalTitle(title) + videoGrid(videos);
     } catch (error) {
-      if (version === S.modalVersion) {
-        modalContent.innerHTML = errorHtml(error);
-      }
+      modalError(error, version);
     }
   }
-
 
   /* ================================================
      11. YEARLY / MEMBER DETAIL
   ================================================ */
 
-  function monthData(memberData, month) {
-    const months = memberData.months || memberData.monthly || [];
+  function monthData(data, month) {
+    const months = data.months || data.monthly || [];
 
     if (Array.isArray(months)) {
-      return months.find(m => num(m.month) === month)
-        || months[month - 1]
-        || {};
+      const explicit = months.some(m => m?.month != null);
+
+      return explicit
+        ? months.find(m => num(m.month) === month) || {}
+        : months[month - 1] || {};
     }
 
     return months[month] || {};
@@ -1281,16 +1293,32 @@
   }
 
   function yearlyRate(data) {
+    const eligible = num(data.eligible_months);
+    const completed = num(data.completed_months);
+
     return clamp(
-      data.completion_rate ??
-      data.rate ??
-      (
-        num(data.eligible_months)
-          ? num(data.completed_months) /
-            num(data.eligible_months) * 100
-          : 0
-      )
+      eligible
+        ? completed / eligible * 100
+        : data.completion_rate ?? data.rate ?? 0
     );
+  }
+
+  function yearlyTotals(members) {
+    return members.reduce((total, m) => {
+      total.eligible += num(m.eligible_months);
+      total.completed += num(m.completed_months);
+
+      if (
+        m.is_former_member ||
+        m.activity_status === "WITHDRAWN"
+      ) total.former++;
+
+      return total;
+    }, {
+      eligible: 0,
+      completed: 0,
+      former: 0
+    });
   }
 
   function yearlyTable(members) {
@@ -1305,22 +1333,21 @@
             <th>RATE</th>
           </tr>
         </thead>
-
         <tbody>
           ${members.map(m => `
             <tr>
               <td>
                 <button type="button" class="yearly-member"
                   data-action="openMember"
-                  data-id="${esc(m.member_id)}"
+                  ${idAttr(m.member_id)}
                   data-year="${S.year}">
                   ${esc(m.nickname)}
                 </button>
 
                 ${m.is_former_member ||
                   m.activity_status === "WITHDRAWN"
-                    ? '<div class="former-member">FORMER MEMBER</div>'
-                    : ""}
+                  ? '<div class="former-member">FORMER MEMBER</div>'
+                  : ""}
               </td>
 
               ${Array.from({length:12}, (_, i) =>
@@ -1329,7 +1356,8 @@
                 )}</td>`
               ).join("")}
 
-              <td class="yearly-rate">
+              <td class="yearly-rate"
+                style="color:#50E35B">
                 ${yearlyRate(m).toFixed(1)}%
               </td>
             </tr>
@@ -1345,10 +1373,14 @@
     if (version !== S.pageVersion) return;
 
     const members = list(data, "members");
+    const totals = yearlyTotals(members);
+
+    const rate = totals.eligible
+      ? clamp(totals.completed / totals.eligible * 100)
+      : 0;
 
     app.innerHTML = heading(
-      "YEARLY",
-      "회원별 연간 과제 완료 기록",
+      "YEARLY", "회원별 연간 과제 완료 기록",
       `<div class="year-controls">
         <select id="yearSelector" aria-label="연도">
           ${yearOptions(S.year)}
@@ -1358,9 +1390,9 @@
 
     `<div class="stats-grid">
       ${stat("회원", members.length)}
-      ${stat("탈퇴 회원", num(data.former_members))}
-      ${stat("완료", num(data.completed_months), "green")}
-      ${stat("완료율", `${yearlyRate(data).toFixed(1)}%`, "green")}
+      ${stat("탈퇴 회원", totals.former)}
+      ${stat("완료", totals.completed, "green")}
+      ${stat("완료율", `${rate.toFixed(1)}%`, "green")}
     </div>` +
 
     (members.length
@@ -1388,29 +1420,31 @@
 
     try {
       const result = await read("member", {
-        member_id: id,
-        year
+        member_id: id, year
       });
 
       if (version !== S.modalVersion) return;
 
       const data = result.yearly || result;
       const profile = result.member || result;
-
       const videos = arr(result.videos || data.videos);
 
       rememberVideos(videos);
 
       modalContent.innerHTML =
-
         modalTitle(
           profile.nickname || data.nickname || "MEMBER",
           `${year}년 활동 기록`
         ) +
 
-        activityBadge(
-          profile.activity_status || data.activity_status
-        ) +
+        `<div class="row-between">
+          ${activityBadge(profile.activity_status || data.activity_status)}
+          <select id="memberYearSelector"
+            data-member-id="${esc(id)}"
+            aria-label="회원 기록 연도">
+            ${yearOptions(year)}
+          </select>
+        </div>` +
 
         `<div class="stats-grid">
           ${stat("완료율", `${yearlyRate(data).toFixed(1)}%`, "green")}
@@ -1423,14 +1457,10 @@
           <h3 class="modal-section-title">VIDEOS</h3>
           ${videoGrid(videos)}
         </div>`;
-
     } catch (error) {
-      if (version === S.modalVersion) {
-        modalContent.innerHTML = errorHtml(error);
-      }
+      modalError(error, version);
     }
   }
-
 
   /* ================================================
      12. MY PAGE
@@ -1449,8 +1479,21 @@
       : "";
   }
 
-  async function myPage(version) {
+  function periodKey(p) {
+    return `${num(p.year)}-${String(num(p.month)).padStart(2, "0")}`;
+  }
 
+  function currentPeriod() {
+    return S.periods.find(
+      p => periodKey(p) === today().slice(0, 7)
+    ) || S.periods[0] || null;
+  }
+
+  function selectedPeriod(value) {
+    return S.periods.find(p => periodKey(p) === value);
+  }
+
+  async function myPage(version) {
     if (!S.memberToken) {
       app.innerHTML = heading("MY PAGE") +
         `<div class="login-required">
@@ -1458,28 +1501,34 @@
           <p>로그인 후 이용할 수 있습니다.</p>
           ${button("LOGIN", "login", "", "button-primary")}
         </div>`;
-
       return;
     }
 
-    const [data, periodsResult] = await Promise.all([
-      member("myPage", { year: S.year }),
-      member("myAssignmentPeriods", {})
-    ]);
+    const data = await member("myPage", { year: S.year });
 
     if (version !== S.pageVersion) return;
 
     const profile = data.member || data;
+    const activity = data.activity_status || profile.activity_status;
 
-    S.periods = list(periodsResult, "periods");
+    const periods = Array.isArray(data.assignment_periods)
+      ? data.assignment_periods
+      : arr(data.assignment_periods?.periods);
 
-    const activity = data.activity_status ||
-      periodsResult.activity_status ||
-      profile.activity_status;
-
-    const canSubmit = periodsResult.can_submit === true &&
+    const canSubmit = data.can_submit === true &&
       activity !== "PAUSED" &&
       activity !== "WITHDRAWN";
+
+    const challenge = data.current_challenge || null;
+
+    S.periods = periods.map(p => ({
+      ...p,
+      challenge: p.challenge ||
+        (
+          periodKey(p) === today().slice(0, 7)
+            ? challenge : null
+        )
+    }));
 
     const videos = arr(data.videos || data.yearly?.videos);
 
@@ -1491,104 +1540,96 @@
 
     rememberVideos(videos);
 
-    const challenge = S.periods.find(p =>
-      `${p.year}-${String(p.month).padStart(2,"0")}` === today().slice(0,7)
-    )?.challenge;
+    app.innerHTML = heading("MY PAGE", "나의 음악 활동 기록") +
 
-    app.innerHTML = heading(
-      "MY PAGE", "나의 음악 활동 기록"
-    ) +
-
-    `<div class="profile-card">
-      <div class="profile-info">
-        <h2 class="profile-name">${esc(profile.nickname || S.nickname)}</h2>
-        ${activityBadge(activity)}
-      </div>
-
-      <div class="button-group">
-        ${button("PIN 변경", "changePin", "", "button-small")}
-        ${button("활동 관리", "activity", "", "button-small")}
-      </div>
-    </div>
-
-    ${scheduleHtml(data.scheduled_changes)}
-
-    <div class="mypage-grid">
-
-      <section class="challenge-card">
-        <span class="eyebrow">MONTHLY CHALLENGE</span>
-        <h2 class="section-title">이번 달 과제</h2>
-
-        <div class="current-challenge">
-          <div class="current-challenge-title">
-            ${esc(challenge?.song_title || "과제 곡 미등록")}
-          </div>
-          <div class="current-challenge-artist">
-            ${esc(challenge?.artist || "")}
-          </div>
+      `<div class="profile-card">
+        <div class="profile-info">
+          <h2 class="profile-name">
+            ${esc(profile.nickname || S.nickname)}
+          </h2>
+          ${activityBadge(activity)}
         </div>
 
-        ${canSubmit
-          ? `<div class="button-group">
-              ${button("과제 곡 설정", "challengeForm")}
-              ${button("과제 영상 등록", "assignmentForm", "", "button-primary")}
-            </div>`
-          : '<div class="notice">현재 과제 등록이 제한되어 있습니다.</div>'}
-      </section>
+        <div class="button-group">
+          ${button("PIN 변경", "changePin", "", "button-small")}
+          ${button("활동 관리", "activity", "", "button-small")}
+        </div>
+      </div>
 
-      <section class="practice-panel">
-        <span class="eyebrow">PRACTICE ARCHIVE</span>
-        <h2 class="section-title">연습 영상</h2>
-        <p class="muted small" style="margin:12px 0">
-          연습 과정과 자유곡 영상을 기록하세요.
-        </p>
-        ${button("연습 영상 등록", "practiceForm", "", "button-primary")}
-      </section>
+      ${scheduleHtml(data.scheduled_changes)}
 
-    </div>` +
+      <div class="mypage-grid">
+        <section class="challenge-card">
+          <span class="eyebrow">MONTHLY CHALLENGE</span>
+          <h2 class="section-title">이번 달 과제</h2>
 
-    `<div style="margin-top:28px">
-      ${section("YEARLY RECORD",
-        memberYearHtml(data.yearly || data)
-      )}
+          <div class="current-challenge">
+            <div class="current-challenge-title">
+              ${esc(challenge?.song_title || "과제 곡 미등록")}
+            </div>
+            <div class="current-challenge-artist">
+              ${esc(challenge?.artist || "")}
+            </div>
+          </div>
 
-      ${section("MY ASSIGNMENTS",
-        videoGrid(videos.filter(v => v.type === "assignment"), true)
-      )}
+          ${canSubmit
+            ? `<div class="button-group">
+                ${button("과제 곡 설정", "challengeForm")}
+                ${button("과제 영상 등록", "assignmentForm", "", "button-primary")}
+              </div>`
+            : '<div class="notice">현재 과제 등록이 제한되어 있습니다.</div>'}
+        </section>
 
-      ${section("MY PRACTICE",
-        videoGrid(videos.filter(v => v.type === "practice"), true)
-      )}
-    </div>`;
+        <section class="practice-panel">
+          <span class="eyebrow">PRACTICE ARCHIVE</span>
+          <h2 class="section-title">연습 영상</h2>
+          <p class="muted small" style="margin:12px 0">
+            연습 과정과 자유곡 영상을 기록하세요.
+          </p>
+          ${button("연습 영상 등록", "practiceForm", "", "button-primary")}
+        </section>
+      </div>
+
+      <div style="margin-top:28px">
+        ${section("YEARLY RECORD",
+          memberYearHtml(data.yearly || data),
+          `<select id="yearSelector" aria-label="연도">
+            ${yearOptions(S.year)}
+          </select>`
+        )}
+
+        ${section("MY ASSIGNMENTS",
+          videoGrid(videos.filter(v => videoType(v) === "assignment"), true)
+        )}
+
+        ${section("MY PRACTICE",
+          videoGrid(videos.filter(v => videoType(v) === "practice"), true)
+        )}
+      </div>`;
   }
 
   function periodField() {
-    return selectField("과제 대상 월", "period",
+    return selectField(
+      "과제 대상 월",
+      "period",
       S.periods.map(p => ({
-        value: `${p.year}-${p.month}`,
+        value: periodKey(p),
         label: `${p.year}년 ${p.month}월${
-          p.submission_status === "LATE" ? " · 지각 제출" : ""
+          periodKey(p) < today().slice(0, 7)
+            ? " · 지각 제출" : ""
         }`
       })),
-      S.periods.length
-        ? `${S.periods[S.periods.length - 1].year}-${S.periods[S.periods.length - 1].month}`
-        : ""
-    );
-  }
-
-  function selectedPeriod(value) {
-    return S.periods.find(p =>
-      `${p.year}-${p.month}` === value
+      currentPeriod() ? periodKey(currentPeriod()) : ""
     );
   }
 
   function openChallengeForm() {
-    if (!S.periods.length) {
+    const p = currentPeriod();
+
+    if (!p) {
       toast("등록 가능한 과제 기간이 없습니다.", "error");
       return;
     }
-
-    const p = S.periods[S.periods.length - 1];
 
     showModal(
       modalTitle("CHALLENGE", "과제 곡을 설정하거나 수정합니다.") +
@@ -1605,12 +1646,12 @@
   }
 
   function openAssignmentForm() {
-    if (!S.periods.length) {
+    const p = currentPeriod();
+
+    if (!p) {
       toast("등록 가능한 과제 기간이 없습니다.", "error");
       return;
     }
-
-    const p = S.periods[S.periods.length - 1];
 
     showModal(
       modalTitle("ASSIGNMENT", "과제 영상 등록") +
@@ -1646,14 +1687,12 @@
     showModal(
       modalTitle("EDIT VIDEO") +
       form("updateVideo",
-        hidden("video_id", video.video_id) +
-        hidden("type", video.type) +
-
-        (video.type === "practice"
+        hidden("video_id", id) +
+        hidden("type", videoType(video)) +
+        (videoType(video) === "practice"
           ? field("곡명", "song_title", video.song_title, {max:200}) +
             field("아티스트", "artist", video.artist, {max:100})
           : "") +
-
         videoFields(video)
       )
     );
@@ -1661,21 +1700,17 @@
 
   async function deleteVideo(id) {
     const video = S.ownVideos.get(id);
-
-    if (!video) return;
-
-    if (!confirm("이 영상을 삭제할까요?")) return;
+    if (!video || !confirm("이 영상을 삭제할까요?")) return;
 
     await member("deleteVideo", {
       video_id: id,
-      type: video.type
+      type: videoType(video)
     });
 
     closeModal();
     toast("영상이 삭제되었습니다.", "success");
     await render();
   }
-
 
   /* ================================================
      13. ACTIVITY MANAGEMENT
@@ -1685,16 +1720,13 @@
     const version = showModal(loading());
 
     try {
-      const data = await member("myActivity", {});
+      const data = await member("myActivity");
 
       if (version !== S.modalVersion) return;
 
       modalContent.innerHTML =
-
         modalTitle("ACTIVITY", "활동 중단 및 복귀 관리") +
-
         activityBadge(data.activity_status) +
-
         scheduleHtml(data.scheduled_changes) +
 
         `<div class="modal-section">
@@ -1721,27 +1753,20 @@
         <div class="modal-section">
           ${button("즉시 복귀 / 예약 취소", "myResume", "", "button-primary")}
         </div>`;
-
     } catch (error) {
-      if (version === S.modalVersion) {
-        modalContent.innerHTML = errorHtml(error);
-      }
+      modalError(error, version);
     }
   }
-
 
   /* ================================================
      14. VIDEO DETAIL
   ================================================ */
 
   async function openVideo(id, focusComment = "") {
-
     const version = showModal(loading());
 
     try {
-      const result = await read("video", {
-        video_id: id
-      });
+      const result = await read("video", { video_id: id });
 
       if (version !== S.modalVersion) return;
 
@@ -1752,7 +1777,6 @@
       }
 
       rememberVideos([video]);
-
       S.videoId = str(video.video_id);
 
       const ytId = youtubeId(video.youtube_url);
@@ -1760,9 +1784,8 @@
       const youtube = safeUrl(video.youtube_url);
 
       modalContent.innerHTML = `<div class="video-detail">
-
         <div class="video-detail-header">
-          <span class="eyebrow">${esc(str(video.type).toUpperCase())}</span>
+          <span class="eyebrow">${videoType(video).toUpperCase()}</span>
           <h2 class="video-detail-title">${esc(videoTitle(video))}</h2>
 
           <div class="video-detail-meta">
@@ -1787,8 +1810,7 @@
         ${youtube
           ? `<a class="external-link"
               href="${esc(youtube)}"
-              target="_blank"
-              rel="noopener noreferrer">
+              target="_blank" rel="noopener noreferrer">
               ${icon("link")} YouTube에서 보기
             </a>`
           : ""}
@@ -1796,8 +1818,7 @@
         ${external
           ? `<a class="external-link"
               href="${esc(external)}"
-              target="_blank"
-              rel="noopener noreferrer">
+              target="_blank" rel="noopener noreferrer">
               ${icon("link")} 외부 게시물 보기
             </a>`
           : ""}
@@ -1826,20 +1847,14 @@
                   ${button("로그인", "login", "", "button-small")}
                 </div>`}
         </section>
-
       </div>`;
 
-      if (S.memberToken) {
-        await loadComments(focusComment);
-      }
+      if (S.memberToken) await loadComments(focusComment);
 
     } catch (error) {
-      if (version === S.modalVersion) {
-        modalContent.innerHTML = errorHtml(error);
-      }
+      modalError(error, version);
     }
   }
-
 
   /* ================================================
      15. COMMENTS / REPLIES
@@ -1859,6 +1874,19 @@
     return null;
   }
 
+  function regexEscape(value) {
+    return str(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function hasMention(content, nickname) {
+    if (!nickname) return false;
+
+    return new RegExp(
+      `(?:^|\\s)@${regexEscape(nickname)}(?![\\p{L}\\p{N}_])`,
+      "u"
+    ).test(str(content));
+  }
+
   function mentionText(content, mentions) {
     const names = arr(mentions)
       .map(m => str(m.nickname))
@@ -1867,12 +1895,10 @@
 
     if (!names.length) return esc(content);
 
-    const pattern = names.map(name =>
-      name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    ).join("|");
+    const pattern = names.map(regexEscape).join("|");
 
     const regex = new RegExp(
-      `@(?:${pattern})(?![\\p{L}\\p{N}_])`,
+      `(^|\\s)(@(?:${pattern}))(?![\\p{L}\\p{N}_])`,
       "gu"
     );
 
@@ -1881,7 +1907,8 @@
 
     for (const match of str(content).matchAll(regex)) {
       output += esc(str(content).slice(offset, match.index));
-      output += `<span class="mention">${esc(match[0])}</span>`;
+      output += esc(match[1]);
+      output += `<span class="mention">${esc(match[2])}</span>`;
       offset = match.index + match[0].length;
     }
 
@@ -1919,15 +1946,15 @@
           ${likeButton("comment", comment)}
 
           ${!reply && comment.can_reply
-            ? button("답글", "replyComment", `data-id="${id}"`, "button-small button-ghost")
+            ? button("답글", "replyComment", idAttr(comment.comment_id), "button-small button-ghost")
             : ""}
 
           ${comment.can_edit
-            ? button("수정", "editComment", `data-id="${id}"`, "button-small button-ghost")
+            ? button("수정", "editComment", idAttr(comment.comment_id), "button-small button-ghost")
             : ""}
 
           ${comment.can_delete
-            ? button("삭제", "deleteComment", `data-id="${id}"`, "button-small button-ghost")
+            ? button("삭제", "deleteComment", idAttr(comment.comment_id), "button-small button-ghost")
             : ""}
         </div>
       `}
@@ -1937,7 +1964,6 @@
             ${comment.replies.map(item => commentHtml(item, true)).join("")}
           </div>`
         : ""}
-
     </article>`;
   }
 
@@ -1947,11 +1973,8 @@
 
       <div id="composerContext" hidden></div>
 
-      <textarea
-        id="commentInput"
-        name="content"
-        data-max="500"
-        required
+      <textarea id="commentInput" name="content"
+        data-max="500" required
         placeholder="댓글을 작성하세요. @닉네임으로 회원을 멘션할 수 있습니다."
         aria-label="댓글 내용"></textarea>
 
@@ -1964,22 +1987,52 @@
         <span class="char-count" id="commentLength">0 / 500</span>
         <button type="submit"
           class="button button-primary button-small"
-          id="commentSubmit">
-          댓글 등록
-        </button>
+          id="commentSubmit">댓글 등록</button>
       </div>
 
       <div class="form-error" data-form-error></div>
-
     </form>`;
   }
 
-  async function loadComments(focusComment = "") {
+  function captureCommentDraft() {
+    const input = $("commentInput");
+    if (!input) return null;
 
+    return {
+      videoId: S.videoId,
+      content: input.value,
+      replyId: S.replyId,
+      editId: S.editId,
+      mentions: Array.from(S.mentions.entries())
+    };
+  }
+
+  function restoreCommentDraft(draft) {
+    if (
+      !draft ||
+      draft.videoId !== S.videoId ||
+      !$("commentInput")
+    ) return;
+
+    $("commentInput").value = draft.content;
+
+    S.replyId = findComment(draft.replyId)
+      ? draft.replyId : "";
+
+    S.editId = findComment(draft.editId)?.can_edit
+      ? draft.editId : "";
+
+    S.mentions = new Map(draft.mentions);
+    updateComposer();
+  }
+
+  async function loadComments(focusComment = "", preserveDraft = false) {
     const version = S.modalVersion;
     const videoId = S.videoId;
 
     if (!S.memberToken || !videoId) return;
+
+    const draft = preserveDraft ? captureCommentDraft() : null;
 
     try {
       const data = await member("getComments", {
@@ -1994,7 +2047,6 @@
       S.comments = list(data, "comments");
 
       const target = $("commentsSection");
-
       if (!target) return;
 
       target.innerHTML = `
@@ -2009,8 +2061,9 @@
           ${S.comments.length
             ? S.comments.map(c => commentHtml(c)).join("")
             : empty("첫 번째 댓글을 작성해보세요.")}
-        </div>
-      `;
+        </div>`;
+
+      restoreCommentDraft(draft);
 
       if (focusComment) {
         const item = Array.from(
@@ -2019,20 +2072,26 @@
 
         if (item) {
           item.classList.add("highlight");
-
           item.scrollIntoView({
-            block: "center",
-            behavior: "smooth"
+            block: "center", behavior: "smooth"
           });
         }
       }
 
     } catch (error) {
       if (version === S.modalVersion && $("commentsSection")) {
+        S.comments = [];
+
         $("commentsSection").innerHTML = `
-          <div class="notice error">
-            ${esc(error.message)}
-          </div>`;
+          <div class="notice error">${esc(error.message)}</div>`;
+
+        if (draft?.content) {
+          const recovery = document.createElement("textarea");
+          recovery.value = draft.content;
+          recovery.readOnly = true;
+          recovery.setAttribute("aria-label", "저장되지 않은 댓글");
+          $("commentsSection").append(recovery);
+        }
       }
     }
   }
@@ -2046,7 +2105,6 @@
     const target = findComment(S.editId || S.replyId);
 
     context.hidden = !target;
-
     context.className = "composer-context";
 
     context.innerHTML = target
@@ -2058,9 +2116,7 @@
 
     $("commentSubmit").textContent = S.editId
       ? "수정 완료"
-      : S.replyId
-        ? "답글 등록"
-        : "댓글 등록";
+      : S.replyId ? "답글 등록" : "댓글 등록";
 
     $("commentLength").textContent =
       `${Array.from(input.value).length} / 500`;
@@ -2070,34 +2126,44 @@
     ).map(m => `
       <span class="mention-chip">
         @${esc(m.nickname)}
-        <button type="button"
-          class="comment-action"
-          data-action="removeMention"
-          data-id="${esc(m.member_id)}">×</button>
+        <button type="button" class="comment-action"
+          data-action="removeMention" ${idAttr(m.member_id)}>×</button>
       </span>
     `).join("");
   }
 
   function replyComment(id) {
-    const comment = findComment(id);
+    if (S.writing) return;
 
+    const comment = findComment(id);
     if (!comment || !comment.can_reply) return;
+
+    if (S.editId && $("commentInput")?.value &&
+        !confirm("현재 댓글 수정을 취소할까요?")) return;
+
+    if (S.editId) {
+      $("commentInput").value = "";
+      S.mentions.clear();
+    }
 
     S.replyId = id;
     S.editId = "";
-
     updateComposer();
     $("commentInput")?.focus();
   }
 
   function editComment(id) {
-    const comment = findComment(id);
+    if (S.writing) return;
 
+    const comment = findComment(id);
     if (!comment || !comment.can_edit) return;
+
+    if ($("commentInput")?.value &&
+        S.editId !== id &&
+        !confirm("현재 작성 중인 내용을 변경할까요?")) return;
 
     S.editId = id;
     S.replyId = "";
-
     S.mentions.clear();
 
     arr(comment.mentions).forEach(m => {
@@ -2105,31 +2171,27 @@
     });
 
     $("commentInput").value = str(comment.content);
-
     updateComposer();
     $("commentInput").focus();
   }
 
   function cancelComment() {
+    if (S.writing) return;
+
     S.replyId = "";
     S.editId = "";
     S.mentions.clear();
 
-    if ($("commentInput")) {
-      $("commentInput").value = "";
-    }
+    if ($("commentInput")) $("commentInput").value = "";
 
     hideMentions();
     updateComposer();
   }
 
-  async function submitComment(element, data) {
-
+  async function submitComment(data) {
     const content = str(data.content).trim();
 
-    if (!content) {
-      throw new Error("댓글을 입력해주세요.");
-    }
+    if (!content) throw new Error("댓글을 입력해주세요.");
 
     if (Array.from(content).length > 500) {
       throw new Error("댓글은 500자 이내로 입력해주세요.");
@@ -2138,21 +2200,25 @@
     const version = S.modalVersion;
     const videoId = S.videoId;
 
+    const mentionedIds = Array.from(S.mentions.values())
+      .filter(m => hasMention(content, m.nickname))
+      .map(m => str(m.member_id))
+      .slice(0, 10);
+
     const payload = {
       video_id: videoId,
       content,
-      mentioned_member_ids: Array.from(S.mentions.keys())
+      mentioned_member_ids: mentionedIds
     };
+
+    let result;
 
     if (S.editId) {
       payload.comment_id = S.editId;
-
-      await member("updateComment", payload);
-
+      result = await member("updateComment", payload);
     } else {
       payload.parent_id = S.replyId;
-
-      await member("addComment", payload);
+      result = await member("addComment", payload);
     }
 
     if (
@@ -2165,29 +2231,34 @@
     S.mentions.clear();
 
     await loadComments();
-    toast("댓글이 저장되었습니다.", "success");
+
+    if (result?.community_sync === false) {
+      toast(
+        result.community_warning ||
+        "댓글은 저장되었으나 알림 연동에 실패했습니다.",
+        "error"
+      );
+    } else {
+      toast("댓글이 저장되었습니다.", "success");
+    }
   }
 
   async function deleteComment(id) {
     const comment = findComment(id);
 
     if (!comment || !comment.can_delete) return;
-
     if (!confirm("댓글을 삭제할까요?")) return;
 
     const version = S.modalVersion;
 
-    await member("deleteComment", {
-      comment_id: id
-    });
+    await member("deleteComment", { comment_id: id });
 
     if (version === S.modalVersion) {
-      await loadComments();
+      await loadComments("", true);
     }
 
     toast("댓글이 삭제되었습니다.", "success");
   }
-
 
   /* ================================================
      16. MENTIONS
@@ -2208,15 +2279,13 @@
   function searchMentions() {
     const input = $("commentInput");
 
-    if (!input || !S.memberToken) return;
+    if (!input || !S.memberToken || S.writing) return;
 
     const cursor = input.selectionStart;
     const before = input.value.slice(0, cursor);
-
     const match = before.match(/(?:^|\s)@([^@\n]{0,30})$/u);
 
     hideMentions();
-
     if (!match) return;
 
     const query = match[1];
@@ -2225,15 +2294,13 @@
 
     S.mentionRange = {
       start: cursor - query.length - 1,
-      end: cursor
+      end: cursor,
+      text: "@" + query
     };
 
     S.mentionTimer = setTimeout(async () => {
-
       try {
-        const result = await member("searchMentionMembers", {
-          query
-        });
+        const result = await member("searchMentionMembers", { query });
 
         if (
           version !== S.mentionVersion ||
@@ -2241,35 +2308,37 @@
         ) return;
 
         const target = $("mentionSuggestions");
-
         if (!target) return;
 
-        S.mentionResults = list(result, "members");
+        S.mentionResults = list(result, "members").slice(0, 10);
 
         target.innerHTML = S.mentionResults.map((m, i) => `
-          <button type="button"
-            class="mention-option"
-            data-action="selectMention"
-            data-index="${i}">
+          <button type="button" class="mention-option"
+            data-action="selectMention" data-index="${i}">
             @${esc(m.nickname)}
           </button>
         `).join("");
 
         target.hidden = !S.mentionResults.length;
-
       } catch {
-        hideMentions();
+        if (version === S.mentionVersion) hideMentions();
       }
-
     }, 250);
   }
 
   function selectMention(index) {
+    if (S.writing) return;
+
     const selected = S.mentionResults[index];
     const input = $("commentInput");
     const range = S.mentionRange;
 
     if (!selected || !input || !range) return;
+
+    if (input.value.slice(range.start, range.end) !== range.text) {
+      hideMentions();
+      return;
+    }
 
     if (
       S.mentions.size >= 10 &&
@@ -2281,30 +2350,37 @@
 
     const text = `@${selected.nickname} `;
 
-    input.setRangeText(
-      text,
-      range.start,
-      range.end,
-      "end"
-    );
+    const next = input.value.slice(0, range.start) +
+      text + input.value.slice(range.end);
 
-    S.mentions.set(
-      str(selected.member_id),
-      selected
-    );
+    if (Array.from(next).length > 500) {
+      toast("댓글은 500자 이내로 입력해주세요.", "error");
+      return;
+    }
+
+    input.setRangeText(text, range.start, range.end, "end");
+
+    S.mentions.set(str(selected.member_id), selected);
 
     hideMentions();
     updateComposer();
     input.focus();
   }
 
-
   /* ================================================
      17. LIKES
   ================================================ */
 
-  async function changeLike(el) {
+  function matchingLikeButtons(type, id) {
+    return Array.from(
+      document.querySelectorAll('[data-action="like"]')
+    ).filter(el =>
+      el.dataset.kind === type &&
+      el.dataset.id === id
+    );
+  }
 
+  async function changeLike(el) {
     if (!S.memberToken) {
       openLogin();
       return;
@@ -2312,55 +2388,61 @@
 
     const type = el.dataset.kind;
     const id = el.dataset.id;
-    const liked = el.dataset.liked !== "true";
+    const key = `${type}:${id}`;
 
-    const action = type === "video"
-      ? "setVideoLike"
-      : "setCommentLike";
+    if (S.likeLocks.has(key)) return;
 
-    const payload = {
-      liked,
-      [type === "video" ? "video_id" : "comment_id"]: id
-    };
+    S.likeLocks.add(key);
 
-    const authVersion = S.authVersion;
-
-    const result = await member(action, payload);
-
-    if (authVersion !== S.authVersion) return;
-
-    const state = result.liked_by_me === true;
-
-    document.querySelectorAll('[data-action="like"]').forEach(buttonEl => {
-
-      if (
-        buttonEl.dataset.id !== id ||
-        buttonEl.dataset.kind !== type
-      ) return;
-
-      buttonEl.dataset.liked = String(state);
-
-      buttonEl.classList.toggle("liked", state);
-
-      buttonEl.setAttribute("aria-pressed", String(state));
-
-      const count = buttonEl.querySelector("span");
-
-      if (count) {
-        count.textContent = num(result.like_count);
-      }
+    matchingLikeButtons(type, id).forEach(b => {
+      b.disabled = true;
     });
 
-    const item = type === "video"
-      ? S.videos.get(id)
-      : findComment(id);
+    const authVersion = S.authVersion;
+    const liked = el.dataset.liked !== "true";
 
-    if (item) {
-      item.liked_by_me = state;
-      item.like_count = num(result.like_count);
+    try {
+      const result = await member(
+        type === "video" ? "setVideoLike" : "setCommentLike",
+        {
+          liked,
+          [type === "video" ? "video_id" : "comment_id"]: id
+        }
+      );
+
+      if (authVersion !== S.authVersion) return;
+
+      const state = result.liked_by_me === true;
+      const count = num(result.like_count);
+
+      matchingLikeButtons(type, id).forEach(b => {
+        b.dataset.liked = String(state);
+        b.classList.toggle("liked", state);
+        b.setAttribute("aria-pressed", String(state));
+
+        const label = b.querySelector("span");
+        if (label) label.textContent = count;
+      });
+
+      const items = type === "video"
+        ? [S.videos.get(id), S.ownVideos.get(id)]
+        : [findComment(id)];
+
+      items.filter(Boolean).forEach(item => {
+        item.liked_by_me = state;
+        item.like_count = count;
+      });
+
+    } finally {
+      if (authVersion === S.authVersion) {
+        S.likeLocks.delete(key);
+
+        matchingLikeButtons(type, id).forEach(b => {
+          b.disabled = false;
+        });
+      }
     }
   }
-
 
   /* ================================================
      18. NOTIFICATIONS
@@ -2386,39 +2468,37 @@
   }
 
   async function pollNotifications() {
-
-    if (
-      !S.memberToken ||
-      S.polling ||
-      document.hidden
-    ) return;
+    if (!S.memberToken || S.polling || document.hidden) return;
 
     S.polling = true;
 
+    const version = S.authVersion;
+
     try {
-      const data = await member("getUnreadNotificationCount", {});
+      const data = await member("getUnreadNotificationCount");
+
+      if (version !== S.authVersion) return;
 
       setUnread(
         typeof data === "number"
-          ? data
-          : data?.unread_count ?? data?.count
+          ? data : data?.unread_count ?? data?.count
       );
-
     } catch {
-      // 일시적인 네트워크 오류로 로그인 상태를 삭제하지 않음.
+      // 인증 오류는 API 공통 처리에서 세션을 정리한다.
+      // 일시적인 네트워크 오류는 다음 주기에 재시도한다.
     } finally {
       S.polling = false;
     }
   }
 
   function notificationHtml(item) {
-
     const type = str(item.type);
+    const isRead = item.is_read || Boolean(item.read_at);
 
     return `<button type="button"
-      class="notification-item ${item.is_read ? "" : "unread"}"
+      class="notification-item ${isRead ? "" : "unread"}"
       data-action="openNotification"
-      data-id="${esc(item.notification_id)}"
+      ${idAttr(item.notification_id)}
       data-video="${esc(item.video_id)}"
       data-comment="${esc(item.comment_id)}">
 
@@ -2437,35 +2517,30 @@
         </span>
       </span>
 
-      ${item.is_read ? "" : '<span class="unread-dot"></span>'}
-
+      ${isRead ? "" : '<span class="unread-dot"></span>'}
     </button>`;
   }
 
   async function openNotifications() {
-
     const version = showModal(
-      modalTitle("NOTIFICATIONS") +
-      loading()
+      modalTitle("NOTIFICATIONS") + loading()
     );
 
     try {
-      const result = await member("getNotifications", {
-        offset: 0
-      });
+      const result = await member("getNotifications", { offset: 0 });
 
       if (version !== S.modalVersion) return;
 
       setUnread(result.unread_count);
-
       S.notificationOffset = num(result.next_offset);
 
       modalContent.innerHTML =
-
         modalTitle("NOTIFICATIONS", `읽지 않은 알림 ${S.unread}개`) +
 
         `<div class="row-between">
-          <span class="muted small">${num(result.total_count)} NOTIFICATIONS</span>
+          <span class="muted small">
+            ${num(result.total_count)} NOTIFICATIONS
+          </span>
           ${button("모두 읽음", "readAllNotifications", "", "button-small")}
         </div>
 
@@ -2476,19 +2551,14 @@
 
         <div id="notificationMore" class="pagination">
           ${result.has_more
-            ? button("더 보기", "moreNotifications")
-            : ""}
+            ? button("더 보기", "moreNotifications") : ""}
         </div>`;
-
     } catch (error) {
-      if (version === S.modalVersion) {
-        modalContent.innerHTML = errorHtml(error);
-      }
+      modalError(error, version);
     }
   }
 
   async function moreNotifications() {
-
     const version = S.modalVersion;
 
     const result = await member("getNotifications", {
@@ -2506,8 +2576,7 @@
 
     if ($("notificationMore")) {
       $("notificationMore").innerHTML = result.has_more
-        ? button("더 보기", "moreNotifications")
-        : "";
+        ? button("더 보기", "moreNotifications") : "";
     }
   }
 
@@ -2528,7 +2597,6 @@
     pollNotifications();
   }
 
-
   /* ================================================
      19. ADMIN PAGE
   ================================================ */
@@ -2548,13 +2616,12 @@
   }
 
   async function adminPage(version) {
-
     if (!S.adminToken) {
       app.innerHTML = adminLoginHtml();
       return;
     }
 
-    await admin("adminSession", {});
+    await admin("adminSession");
 
     if (version !== S.pageVersion) return;
 
@@ -2586,8 +2653,8 @@
   }
 
   async function loadAdminTab() {
-
     const version = S.pageVersion;
+    const request = ++S.adminVersion;
     const tab = S.adminTab;
     const target = $("adminContent");
 
@@ -2595,30 +2662,28 @@
 
     target.innerHTML = loading();
 
+    const valid = () =>
+      version === S.pageVersion &&
+      request === S.adminVersion &&
+      tab === S.adminTab;
+
     try {
-
       if (tab === "members") {
+        const result = await admin("adminMembers");
 
-        const result = await admin("adminMembers", {});
-
-        if (version !== S.pageVersion || tab !== S.adminTab) return;
+        if (!valid()) return;
 
         S.adminMembers = list(result, "members");
-
         target.innerHTML = adminMembersHtml();
 
       } else if (tab === "videos") {
+        const result = await admin("adminVideos");
 
-        const result = await admin("adminVideos", {});
+        if (!valid()) return;
 
-        if (version !== S.pageVersion || tab !== S.adminTab) return;
-
-        target.innerHTML = adminVideosHtml(
-          list(result, "videos")
-        );
+        target.innerHTML = adminVideosHtml(list(result, "videos"));
 
       } else if (tab === "comments") {
-
         target.innerHTML = `
           <div class="admin-panel">
             <form data-form="adminSearchComments" class="form">
@@ -2629,33 +2694,19 @@
               <button class="button button-primary" type="submit">검색</button>
             </form>
           </div>
-
           <div id="adminCommentResults">${loading()}</div>`;
 
         await loadAdminComments("", 0);
 
       } else if (tab === "audit") {
-
-        const result = await admin("adminAuditHistory", {
-          offset: 0
-        });
-
-        if (version !== S.pageVersion || tab !== S.adminTab) return;
-
-        target.innerHTML = `
-          <div id="auditResults">
-            ${auditHtml(result)}
-          </div>`;
-
+        target.innerHTML = `<div id="auditResults">${loading()}</div>`;
+        await loadAudit(0);
       }
 
     } catch (error) {
-      if (version === S.pageVersion && tab === S.adminTab) {
-        target.innerHTML = errorHtml(error);
-      }
+      if (valid()) target.innerHTML = errorHtml(error);
     }
   }
-
 
   /* ================================================
      20. ADMIN MEMBERS
@@ -2677,50 +2728,37 @@
             <th>관리</th>
           </tr>
         </thead>
-
         <tbody>
           ${S.adminMembers.map(m => {
-
-            const id = esc(m.member_id);
-
+            const attr = idAttr(m.member_id);
             const account = m.account_status || m.status;
-
             const withdrawn = m.activity_status === "WITHDRAWN";
 
             return `<tr>
               <td class="admin-member-name">${esc(m.nickname)}</td>
-
               <td>
                 <span class="account-status ${esc(str(account).toLowerCase())}">
                   ${esc(account)}
                 </span>
               </td>
-
               <td>${activityBadge(m.activity_status)}</td>
-
               <td>
                 <div class="admin-actions">
-
-                  ${button("닉네임 수정", "adminRenameMember", `data-id="${id}"`)}
+                  ${button("닉네임 수정", "adminRenameMember", attr)}
 
                   ${withdrawn
-                    ? button("재가입", "adminRejoinMember", `data-id="${id}"`)
+                    ? button("재가입", "adminRejoinMember", attr)
                     : `
-                      ${button("PIN 초기화", "adminResetPin", `data-id="${id}"`)}
-
+                      ${button("PIN 초기화", "adminResetPin", attr)}
                       ${account === "PENDING"
-                        ? button("초대코드", "adminIssueInvite", `data-id="${id}"`)
+                        ? button("초대코드", "adminIssueInvite", attr)
                         : ""}
-
-                      ${button("활동 중단", "adminPauseMember", `data-id="${id}"`)}
-
-                      ${button("복귀", "adminResumeMember", `data-id="${id}"`)}
-
-                      ${button("탈퇴", "adminWithdrawMember", `data-id="${id}"`, "button-danger")}
+                      ${button("활동 중단", "adminPauseMember", attr)}
+                      ${button("복귀", "adminResumeMember", attr)}
+                      ${button("탈퇴", "adminWithdrawMember", attr, "button-danger")}
                     `}
 
-                  ${button("이력", "adminActivityHistory", `data-id="${id}"`)}
-
+                  ${button("이력", "adminActivityHistory", attr)}
                 </div>
               </td>
             </tr>`;
@@ -2731,9 +2769,7 @@
   }
 
   function adminMember(id) {
-    return S.adminMembers.find(m =>
-      str(m.member_id) === id
-    );
+    return S.adminMembers.find(m => str(m.member_id) === id);
   }
 
   function openAdminCreate() {
@@ -2750,7 +2786,6 @@
 
   function openAdminRename(id) {
     const m = adminMember(id);
-
     if (!m) return;
 
     showModal(
@@ -2766,7 +2801,6 @@
 
   function openAdminPause(id) {
     const m = adminMember(id);
-
     if (!m) return;
 
     showModal(
@@ -2776,9 +2810,7 @@
         field("시작일", "start_date", today(), {
           type:"date", required:true, min:today()
         }) +
-        field("복귀일", "return_date", "", {
-          type:"date"
-        }) +
+        field("복귀일", "return_date", "", {type:"date"}) +
         field("사유", "reason", "", {max:200})
       )
     );
@@ -2786,7 +2818,6 @@
 
   function openAdminWithdraw(id) {
     const m = adminMember(id);
-
     if (!m) return;
 
     showModal(
@@ -2803,7 +2834,6 @@
   }
 
   function showInvite(result) {
-
     const code = str(result.invite_code);
 
     showModal(
@@ -2839,36 +2869,54 @@
     );
   }
 
+  async function issueInviteAfter(result, id) {
+    if (result.invite_code) return result;
+
+    try {
+      const invite = await admin("adminIssueInvite", {
+        member_id: id || result.member_id
+      });
+
+      return { ...result, ...invite };
+    } catch {
+      toast("회원 처리는 완료되었습니다. 초대코드를 별도로 발급해주세요.");
+      return result;
+    }
+  }
+
   async function adminHistory(id) {
     const version = showModal(loading());
 
-    const result = await admin("adminActivityHistory", {
-      member_id: id
-    });
+    try {
+      const result = await admin("adminActivityHistory", {
+        member_id: id
+      });
 
-    if (version !== S.modalVersion) return;
+      if (version !== S.modalVersion) return;
 
-    const items = list(result, "history");
+      const items = Array.isArray(result)
+        ? result
+        : arr(result.history || result.records);
 
-    modalContent.innerHTML = modalTitle(
-      "ACTIVITY HISTORY",
-      adminMember(id)?.nickname || ""
-    ) +
+      modalContent.innerHTML =
+        modalTitle("ACTIVITY HISTORY", adminMember(id)?.nickname || "") +
 
-    (items.length
-      ? items.map(item => `
-        <div class="history-item">
-          <span class="history-date">${esc(item.effective_date)}</span>
-          <div class="row-between">
-            ${activityBadge(item.activity_status || item.status)}
-            <span class="muted small">${esc(item.record_status)}</span>
-          </div>
-          <p class="small">${esc(item.reason)}</p>
-        </div>
-      `).join("")
-      : empty("활동 이력이 없습니다."));
+        (items.length
+          ? items.map(item => `
+            <div class="history-item">
+              <span class="history-date">${esc(item.effective_date)}</span>
+              <div class="row-between">
+                ${activityBadge(item.activity_status || item.status)}
+                <span class="muted small">${esc(item.record_status)}</span>
+              </div>
+              <p class="small">${esc(item.reason)}</p>
+            </div>
+          `).join("")
+          : empty("활동 이력이 없습니다."));
+    } catch (error) {
+      modalError(error, version);
+    }
   }
-
 
   /* ================================================
      21. ADMIN VIDEOS
@@ -2891,21 +2939,20 @@
             <th>관리</th>
           </tr>
         </thead>
-
         <tbody>
           ${videos.map(v => `
             <tr>
               <td>${esc(v.nickname)}</td>
               <td>
                 <strong>${esc(videoTitle(v))}</strong>
-                <div class="muted small">${esc(v.type)}</div>
+                <div class="muted small">${videoType(v)}</div>
               </td>
               <td>${num(v.year)}.${num(v.month)}</td>
               <td>${v.visibility === "PUBLIC" ? "전체 공개" : "회원 공개"}</td>
               <td>
-                ${v.type === "assignment"
+                ${videoType(v) === "assignment"
                   ? button("대상 월 수정", "adminMoveAssignment",
-                      `data-id="${esc(v.video_id)}" data-year="${num(v.year)}" data-month="${num(v.month)}"`,
+                      `${idAttr(v.video_id)} data-year="${num(v.year)}" data-month="${num(v.month)}"`,
                       "button-small")
                   : "—"}
               </td>
@@ -2921,13 +2968,12 @@
       modalTitle("MOVE ASSIGNMENT", "실제 등록일은 변경하지 않습니다.") +
 
       form("adminMoveAssignment",
-
         hidden("video_id", el.dataset.id) +
 
         `<div class="field">
           <label>대상 연도
             <input name="year" type="number"
-              min="1900" max="9999"
+              min="1900" max="${num(today().slice(0,4))}"
               value="${num(el.dataset.year)}" required>
           </label>
         </div>` +
@@ -2946,30 +2992,32 @@
     );
   }
 
-
   /* ================================================
      22. ADMIN COMMENTS / AUDIT
   ================================================ */
 
   async function loadAdminComments(query, offset = 0) {
-
     const version = S.pageVersion;
+    const request = ++S.adminVersion;
 
     const result = await admin("adminComments", {
-      query,
-      offset
+      query, offset
     });
 
     if (
       version !== S.pageVersion ||
+      request !== S.adminVersion ||
       S.adminTab !== "comments"
     ) return;
 
     const target = $("adminCommentResults");
-
     if (!target) return;
 
     const items = arr(result.comments);
+
+    if (!items.length && offset > 0) {
+      return loadAdminComments(query, Math.max(0, offset - 50));
+    }
 
     target.innerHTML = `
       <p class="result-count" style="margin-bottom:12px">
@@ -2977,7 +3025,6 @@
       </p>
 
       <div class="admin-comment-list">
-
         ${items.map(c => `
           <article class="admin-comment">
             <div class="row-between">
@@ -2997,12 +3044,11 @@
               </span>
 
               ${button("삭제", "adminDeleteComment",
-                `data-id="${esc(c.comment_id)}" data-query="${esc(query)}" data-offset="${offset}"`,
+                `${idAttr(c.comment_id)} data-query="${esc(query)}" data-offset="${offset}"`,
                 "button-small button-danger")}
             </div>
           </article>
         `).join("") || empty("검색 결과가 없습니다.")}
-
       </div>
 
       <div class="pagination">
@@ -3018,13 +3064,30 @@
       </div>`;
   }
 
-  function auditHtml(result) {
+  function auditValue(value) {
+    if (value == null || value === "") return "—";
+
+    return typeof value === "object"
+      ? JSON.stringify(value, null, 2)
+      : str(value);
+  }
+
+  function auditHtml(result, offset) {
     const items = Array.isArray(result)
       ? result
-      : arr(result.items || result.history || result.logs || result.audit);
+      : arr(
+          result.records ||
+          result.items ||
+          result.history ||
+          result.logs ||
+          result.audit
+        );
 
     return `<div class="admin-panel">
-      <h2 class="section-title">AUDIT HISTORY</h2>
+      <div class="section-header">
+        <h2 class="section-title">AUDIT HISTORY</h2>
+        <span class="muted small">${num(result.total_count ?? items.length)} RECORDS</span>
+      </div>
 
       ${items.map(item => `
         <div class="audit-item">
@@ -3041,59 +3104,89 @@
           <p class="muted small">
             ${esc(item.reason || item.detail || "")}
           </p>
+
+          ${item.before_value != null || item.after_value != null
+            ? `<details style="margin-top:8px">
+                <summary class="small">변경 상세 보기</summary>
+                <p class="muted small">변경 전</p>
+                <pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(auditValue(item.before_value))}</pre>
+                <p class="muted small">변경 후</p>
+                <pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(auditValue(item.after_value))}</pre>
+              </details>`
+            : ""}
         </div>
       `).join("") || empty("작업 이력이 없습니다.")}
 
-      ${result.has_more
-        ? `<div class="pagination">
-            ${button("다음", "adminAuditPage",
-              `data-offset="${num(result.next_offset)}"`)}
-          </div>`
-        : ""}
+      <div class="pagination">
+        ${offset > 0
+          ? button("이전", "adminAuditPage",
+              `data-offset="${Math.max(0, offset - 50)}"`)
+          : ""}
+
+        ${result.has_more
+          ? button("다음", "adminAuditPage",
+              `data-offset="${num(result.next_offset)}"`)
+          : ""}
+      </div>
     </div>`;
   }
 
+  async function loadAudit(offset = 0) {
+    const version = S.pageVersion;
+    const request = ++S.adminVersion;
+
+    const result = await admin("adminAuditHistory", { offset });
+
+    if (
+      version !== S.pageVersion ||
+      request !== S.adminVersion ||
+      S.adminTab !== "audit"
+    ) return;
+
+    S.adminOffset = offset;
+
+    if ($("auditResults")) {
+      $("auditResults").innerHTML = auditHtml(result, offset);
+    }
+  }
 
   /* ================================================
      23. FORM SUBMISSION ROUTER
   ================================================ */
 
   async function submitForm(element) {
-
-    if (S.writing) return;
+    if (S.writing || S.revalidating) return;
 
     const action = element.dataset.form;
-
-    const data = Object.fromEntries(
-      new FormData(element).entries()
-    );
-
+    const data = Object.fromEntries(new FormData(element).entries());
     const errorTarget = element.querySelector("[data-form-error]");
 
     if (errorTarget) errorTarget.textContent = "";
 
     const version = S.modalVersion;
     const pageVersion = S.pageVersion;
+    const authVersion = S.authVersion;
 
     S.writing = true;
+    hideMentions();
 
     const controls = Array.from(element.elements)
       .filter(el => !el.disabled);
 
-    controls.forEach(el => {
-      el.disabled = true;
-    });
+    controls.forEach(el => { el.disabled = true; });
 
     try {
-
       validateForm(data, element);
 
       if (data.period) {
-        const [year, month] = data.period.split("-").map(Number);
+        const p = selectedPeriod(data.period);
 
-        data.year = year;
-        data.month = month;
+        if (!p) {
+          throw new Error("등록 가능한 과제 기간을 확인해주세요.");
+        }
 
+        data.year = num(p.year);
+        data.month = num(p.month);
         delete data.period;
       }
 
@@ -3101,7 +3194,6 @@
       delete data.new_pin_confirm;
 
       switch (action) {
-
         case "login": {
           const result = await auth("login", data);
 
@@ -3132,7 +3224,7 @@
           return;
 
         case "comment":
-          await submitComment(element, data);
+          await submitComment(data);
           return;
 
         case "adminLogin": {
@@ -3154,24 +3246,17 @@
         case "adminCreateMember": {
           const result = await admin(action, data);
 
-          let invite = result;
+          const invite = await issueInviteAfter({
+            nickname: data.nickname,
+            ...result
+          });
 
-          if (!result.invite_code && result.member_id) {
-            try {
-              invite = await admin("adminIssueInvite", {
-                member_id: result.member_id
-              });
-            } catch {
-              toast("회원은 생성되었습니다. 초대코드를 별도로 발급해주세요.");
-            }
-          }
-
-          if (pageVersion === S.pageVersion) {
+          if (
+            pageVersion === S.pageVersion &&
+            authVersion === S.authVersion
+          ) {
             await loadAdminTab();
-            showInvite({
-              ...result,
-              ...invite
-            });
+            showInvite(invite);
           }
 
           return;
@@ -3184,12 +3269,11 @@
 
           await admin(action, data);
 
-          if (version === S.modalVersion) {
-            closeModal();
-          }
+          if (version === S.modalVersion) closeModal();
 
           toast("관리자 작업이 완료되었습니다.", "success");
-          await render();
+
+          if (pageVersion === S.pageVersion) await render();
           return;
 
         case "saveChallenge":
@@ -3197,12 +3281,9 @@
         case "addPractice":
         case "updateVideo":
         case "myPause": {
-
           const result = await member(action, data);
 
-          if (version === S.modalVersion) {
-            closeModal();
-          }
+          if (version === S.modalVersion) closeModal();
 
           toast(
             result?.metadata_sync_pending
@@ -3211,7 +3292,7 @@
             "success"
           );
 
-          await render();
+          if (pageVersion === S.pageVersion) await render();
           return;
         }
 
@@ -3220,7 +3301,6 @@
       }
 
     } catch (error) {
-
       if (errorTarget?.isConnected) {
         errorTarget.textContent = error.message;
       }
@@ -3228,7 +3308,6 @@
       toast(error.message, "error");
 
     } finally {
-
       S.writing = false;
 
       controls.forEach(el => {
@@ -3237,19 +3316,17 @@
     }
   }
 
-
   /* ================================================
      24. CLICK ACTION ROUTER
   ================================================ */
 
   async function handleAction(el) {
-
     const action = el.dataset.action;
     const id = el.dataset.id || "";
 
     switch (action) {
-
       case "refresh":
+        closeModal();
         return render();
 
       case "closeModal":
@@ -3277,10 +3354,7 @@
         return openVideo(id);
 
       case "openMember":
-        return openMember(
-          id,
-          num(el.dataset.year) || S.year
-        );
+        return openMember(id, num(el.dataset.year) || S.year);
 
       case "relatedVideos":
         return openRelated(el);
@@ -3305,7 +3379,7 @@
 
       case "myResume":
         if (confirm("즉시 복귀하고 예정된 활동 중단을 취소할까요?")) {
-          await member("myResume", {});
+          await member("myResume");
           closeModal();
           toast("활동 상태가 변경되었습니다.", "success");
           return render();
@@ -3344,13 +3418,13 @@
         return openNotification(el);
 
       case "readAllNotifications":
-        await member("readAllNotifications", {});
+        await member("readAllNotifications");
         setUnread(0);
         return openNotifications();
 
       case "adminLogout":
         try {
-          await admin("adminLogout", {});
+          await admin("adminLogout");
         } finally {
           clearAdminSession();
           await render();
@@ -3379,45 +3453,49 @@
       case "adminResetPin": {
         if (!confirm("PIN을 초기화하고 기존 로그인 세션을 종료할까요?")) return;
 
+        const nickname = adminMember(id)?.nickname;
+
         const result = await admin("adminResetPin", {
           member_id: id
         });
 
         await loadAdminTab();
-        return showInvite(result);
+
+        return showInvite({
+          nickname,
+          ...result
+        });
       }
 
       case "adminIssueInvite": {
+        const nickname = adminMember(id)?.nickname;
+
         const result = await admin("adminIssueInvite", {
           member_id: id
         });
 
-        return showInvite(result);
+        return showInvite({
+          nickname,
+          ...result
+        });
       }
 
       case "adminRejoinMember": {
         if (!confirm("기존 회원 기록을 유지한 채 재가입 처리할까요?")) return;
 
+        const nickname = adminMember(id)?.nickname;
+
         const result = await admin("adminRejoinMember", {
           member_id: id
         });
 
-        let invite = result;
-
-        try {
-          invite = await admin("adminIssueInvite", {
-            member_id: id
-          });
-        } catch {
-          toast("재가입 완료. 초대코드는 별도로 발급해주세요.");
-        }
+        const invite = await issueInviteAfter({
+          nickname,
+          ...result
+        }, id);
 
         await loadAdminTab();
-
-        return showInvite({
-          ...result,
-          ...invite
-        });
+        return showInvite(invite);
       }
 
       case "adminResumeMember":
@@ -3453,28 +3531,13 @@
           num(el.dataset.offset)
         );
 
-      case "adminAuditPage": {
-        const version = S.pageVersion;
-
-        const result = await admin("adminAuditHistory", {
-          offset: num(el.dataset.offset)
-        });
-
-        if (
-          version === S.pageVersion &&
-          $("auditResults")
-        ) {
-          $("auditResults").innerHTML = auditHtml(result);
-        }
-
-        return;
-      }
+      case "adminAuditPage":
+        return loadAudit(num(el.dataset.offset));
 
       case "adminClearCache":
         if (!confirm("서버 데이터 캐시를 초기화할까요?")) return;
 
-        await admin("adminClearCache", {});
-
+        await admin("adminClearCache");
         toast("캐시 초기화 완료", "success");
         return render();
 
@@ -3489,7 +3552,6 @@
         ].join("\n");
 
         await navigator.clipboard.writeText(text);
-
         toast("초대정보를 복사했습니다.", "success");
         return;
       }
@@ -3499,15 +3561,12 @@
     }
   }
 
-
   /* ================================================
      25. PAGE ROUTER
   ================================================ */
 
   function navigate(page) {
-    if (location.hash === `#${page}`) {
-      return render();
-    }
+    if (location.hash === `#${page}`) return render();
 
     location.hash = page;
   }
@@ -3516,14 +3575,11 @@
     const value = location.hash.slice(1);
 
     return ["home", "mypage", "video", "yearly", "admin"]
-      .includes(value)
-      ? value
-      : "home";
+      .includes(value) ? value : "home";
   }
 
   function updateNavigation() {
     document.querySelectorAll("[data-page]").forEach(el => {
-
       const active = el.dataset.page === S.page;
 
       el.classList.toggle("active", active);
@@ -3537,10 +3593,10 @@
   }
 
   async function render() {
-
     const version = ++S.pageVersion;
 
     S.filterVersion++;
+    S.adminVersion++;
     S.videos.clear();
     S.ownVideos.clear();
 
@@ -3552,35 +3608,28 @@
     app.setAttribute("aria-busy", "true");
     app.innerHTML = loading();
 
-    document.title =
-      `${SITE_NAME} · ${S.page.toUpperCase()}`;
+    document.title = `${SITE_NAME} · ${S.page.toUpperCase()}`;
 
     try {
-
       switch (S.page) {
         case "home":
           await homePage(version);
           break;
-
         case "mypage":
           await myPage(version);
           break;
-
         case "video":
           await videoPage(version);
           break;
-
         case "yearly":
           await yearlyPage(version);
           break;
-
         case "admin":
           await adminPage(version);
           break;
       }
 
     } catch (error) {
-
       if (version !== S.pageVersion) return;
 
       app.innerHTML = errorHtml(error);
@@ -3601,27 +3650,250 @@
       }
 
     } finally {
-
       if (version === S.pageVersion) {
         app.setAttribute("aria-busy", "false");
       }
     }
   }
 
+  /* ================================================
+     26. VISIBILITY / SESSION REVALIDATION
+  ================================================ */
+
+  function captureFormDraft() {
+    const element = modalContent.querySelector("form[data-form]");
+
+    if (!element) return null;
+
+    const action = element.dataset.form;
+
+    if ([
+      "login", "register", "changePin", "adminLogin"
+    ].includes(action)) return null;
+
+    const values = {};
+
+    Array.from(element.elements).forEach(el => {
+      if (
+        el.name &&
+        el.type !== "password" &&
+        el.type !== "submit" &&
+        el.type !== "button"
+      ) {
+        values[el.name] = el.value;
+      }
+    });
+
+    return {
+      action,
+      values,
+      comment: action === "comment"
+        ? captureCommentDraft() : null
+    };
+  }
+
+  function restoreFormDraft(draft) {
+    if (!draft) return;
+
+    const element = modalContent.querySelector("form[data-form]");
+
+    if (!element || element.dataset.form !== draft.action) return;
+
+    Object.entries(draft.values).forEach(([name, value]) => {
+      const input = element.elements.namedItem(name);
+
+      if (input && input.type !== "hidden") {
+        input.value = value;
+
+        if (input.matches("[data-max]")) {
+          const count = input.closest(".field")
+            ?.querySelector(".char-count");
+
+          if (count) {
+            count.textContent =
+              `${Array.from(value).length} / ${input.dataset.max}`;
+          }
+        }
+      }
+    });
+
+    if (draft.comment) restoreCommentDraft(draft.comment);
+  }
+
+  function captureFilters() {
+    const result = {};
+
+    ["filterType", "filterYear", "filterMonth", "filterMember"]
+      .forEach(id => {
+        if ($(id)) result[id] = $(id).value;
+      });
+
+    return result;
+  }
+
+  async function restoreFilters(filters) {
+    if (S.page !== "video") return;
+
+    let changed = false;
+
+    Object.entries(filters).forEach(([id, value]) => {
+      const el = $(id);
+
+      if (
+        el &&
+        Array.from(el.options).some(option => option.value === value)
+      ) {
+        if (el.value !== value) changed = true;
+        el.value = value;
+      }
+    });
+
+    if (changed) await filterVideos();
+  }
+
+  async function reopenDraft(draft) {
+    if (!draft) return;
+
+    const id = draft.values.video_id ||
+      draft.values.member_id || "";
+
+    switch (draft.action) {
+      case "saveChallenge":
+        openChallengeForm();
+        break;
+      case "addAssignment":
+        openAssignmentForm();
+        break;
+      case "addPractice":
+        openPracticeForm();
+        break;
+      case "updateVideo":
+        if (S.ownVideos.has(id)) openEditVideo(id);
+        break;
+      case "myPause":
+        await openActivity();
+        break;
+      case "adminCreateMember":
+        openAdminCreate();
+        break;
+      case "adminRenameMember":
+        openAdminRename(id);
+        break;
+      case "adminPauseMember":
+        openAdminPause(id);
+        break;
+      case "adminWithdrawMember":
+        openAdminWithdraw(id);
+        break;
+      case "adminMoveAssignment":
+        openAdminMove({
+          dataset: {
+            id,
+            year: draft.values.year,
+            month: draft.values.month
+          }
+        });
+        break;
+      default:
+        return;
+    }
+
+    restoreFormDraft(draft);
+  }
+
+  async function revalidateVisiblePage() {
+    if (
+      document.hidden ||
+      S.revalidating ||
+      S.writing
+    ) return;
+
+    if (!S.memberToken && !S.adminToken) return;
+
+    S.revalidating = true;
+
+    const authVersion = S.authVersion;
+    const page = currentPage();
+    const draft = captureFormDraft();
+    const filters = captureFilters();
+    const videoId = S.videoId;
+    const scrollY = window.scrollY;
+
+    try {
+      // 이전 비공개 화면을 먼저 제거한다.
+      closeModal();
+      app.innerHTML = loading("접근 권한을 확인하는 중입니다.");
+
+      if (S.memberToken) {
+        await member("myActivity");
+      }
+
+      if (S.adminToken && page === "admin") {
+        await admin("adminSession");
+      }
+
+      if (
+        authVersion !== S.authVersion ||
+        page !== currentPage()
+      ) return;
+
+      await render();
+
+      if (
+        authVersion !== S.authVersion ||
+        page !== currentPage()
+      ) return;
+
+      await restoreFilters(filters);
+
+      if (
+        authVersion !== S.authVersion ||
+        page !== currentPage()
+      ) return;
+
+      if (videoId) {
+        await openVideo(videoId);
+
+        if (
+          authVersion === S.authVersion &&
+          S.videoId === videoId
+        ) {
+          restoreCommentDraft(draft?.comment);
+        }
+
+      } else if (draft) {
+        await reopenDraft(draft);
+      }
+
+      window.scrollTo(0, scrollY);
+      pollNotifications();
+
+    } catch (error) {
+      if (authVersion === S.authVersion) {
+        closeModal();
+        app.innerHTML = errorHtml(error);
+      }
+    } finally {
+      S.revalidating = false;
+    }
+  }
 
   /* ================================================
-     26. EVENT LISTENERS
+     27. EVENT LISTENERS
   ================================================ */
 
   document.addEventListener("click", async event => {
-
     const el = event.target.closest("[data-action]");
 
     if (!el) return;
 
     event.preventDefault();
 
-    if (el.dataset.busy === "true") return;
+    if (
+      el.dataset.busy === "true" ||
+      S.writing ||
+      S.revalidating
+    ) return;
 
     el.dataset.busy = "true";
 
@@ -3641,18 +3913,15 @@
   });
 
   document.addEventListener("submit", event => {
-
     const element = event.target.closest("form[data-form]");
 
     if (!element) return;
 
     event.preventDefault();
-
     submitForm(element);
   });
 
   document.addEventListener("change", event => {
-
     const el = event.target;
 
     if ([
@@ -3661,7 +3930,6 @@
       "filterMonth",
       "filterMember"
     ].includes(el.id)) {
-
       filterVideos();
       return;
     }
@@ -3672,10 +3940,13 @@
       return;
     }
 
+    if (el.id === "memberYearSelector") {
+      openMember(el.dataset.memberId, num(el.value));
+      return;
+    }
+
     if (el.name === "period") {
-
       const p = selectedPeriod(el.value);
-
       const parent = el.closest("form");
 
       if (!parent || !p) return;
@@ -3697,11 +3968,11 @@
   });
 
   document.addEventListener("input", event => {
-
     const el = event.target;
 
-    if (el.matches("[data-max]")) {
+    if (event.isComposing) return;
 
+    if (el.matches("[data-max]")) {
       const max = num(el.dataset.max);
       const chars = Array.from(el.value);
 
@@ -3719,15 +3990,22 @@
     }
 
     if (el.id === "commentInput") {
-
       S.mentions.forEach((m, id) => {
-        if (!el.value.includes(`@${m.nickname}`)) {
+        if (!hasMention(el.value, m.nickname)) {
           S.mentions.delete(id);
         }
       });
 
       updateComposer();
       searchMentions();
+    }
+  });
+
+  document.addEventListener("compositionend", event => {
+    if (event.target.matches("[data-max]")) {
+      event.target.dispatchEvent(
+        new Event("input", { bubbles: true })
+      );
     }
   });
 
@@ -3738,41 +4016,31 @@
   });
 
   document.addEventListener("visibilitychange", () => {
-
-    if (document.hidden) return;
-
-    if (S.memberToken || S.adminToken) {
-
-      // 화면 복귀 시 기존 비공개 영상 및 댓글을
-      // 계속 노출하지 않고 서버에서 다시 확인한다.
-
-      closeModal();
-      render();
-      pollNotifications();
+    if (!document.hidden) {
+      revalidateVisiblePage();
     }
   });
 
   window.addEventListener("pageshow", event => {
-
     if (event.persisted) {
-      closeModal();
-      render();
+      if (S.memberToken || S.adminToken) {
+        revalidateVisiblePage();
+      } else {
+        closeModal();
+        render();
+      }
     }
   });
 
   setInterval(() => {
-    if (!document.hidden) {
-      pollNotifications();
-    }
+    if (!document.hidden) pollNotifications();
   }, 60000);
 
-
   /* ================================================
-     27. INITIALIZE
+     28. INITIALIZE
   ================================================ */
 
   function initialize() {
-
     if (!API_URL) {
       app.innerHTML = errorHtml(
         new Error("config.js 연결 설정을 확인해주세요.")
@@ -3794,4 +4062,5 @@
 /* ==================================================
    END OF APP.JS
    직일동 J-rock 소모임
+   Version 1.2.5
 ================================================== */
