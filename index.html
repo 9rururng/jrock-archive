@@ -1,1 +1,462 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>J-ROCK Archive</title><link rel="stylesheet" href="style.css"><script defer src="config.js"></script><script defer src="app.js"></script></head><body><header><a class="brand" href="#home">J-ROCK<span>.</span> <small>ARCHIVE</small></a><nav><a href="#home">HOME</a><a href="#my">MY PAGE</a><a href="#video">VIDEO</a><a href="#yearly">YEARLY</a></nav></header><main id="app" aria-live="polite"></main><dialog id="detail"></dialog><footer>J-ROCK / MUSIC ARCHIVE</footer></body></html>
+
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+  >
+
+  <meta name="theme-color" content="#0B0B0B">
+  <meta name="color-scheme" content="dark">
+
+  <meta
+    name="description"
+    content="직일동 J-rock 소모임의 월간 과제, 연습 영상 및 음악 활동 아카이브"
+  >
+
+  <meta
+    property="og:title"
+    content="직일동 J-rock 소모임"
+  >
+
+  <meta
+    property="og:description"
+    content="MONTHLY CHALLENGE · PRACTICE · MUSIC ARCHIVE"
+  >
+
+  <meta property="og:type" content="website">
+
+  <title>직일동 J-rock 소모임</title>
+
+  <!-- Typography -->
+
+  <link
+    rel="preconnect"
+    href="https://fonts.googleapis.com"
+  >
+
+  <link
+    rel="preconnect"
+    href="https://fonts.gstatic.com"
+    crossorigin
+  >
+
+  <link
+    href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  >
+
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css"
+  >
+
+  <link rel="stylesheet" href="./style.css">
+</head>
+
+<body>
+
+  <!-- Accessibility -->
+
+  <a class="skip-link" href="#app">
+    본문 바로가기
+  </a>
+
+
+  <!-- =====================================
+       HEADER
+  ====================================== -->
+
+  <header class="site-header" id="siteHeader">
+
+    <div class="header-inner">
+
+      <!-- Brand -->
+
+      <a
+        class="brand"
+        href="#home"
+        aria-label="직일동 J-rock 소모임 홈"
+      >
+
+        <span class="brand-title">
+          직일동 J-rock 소모임<span class="brand-dot">.</span>
+        </span>
+
+        <span class="brand-subtitle">
+          JAPANESE ROCK COMMUNITY
+        </span>
+
+      </a>
+
+
+      <!-- Desktop Navigation -->
+
+      <nav
+        class="desktop-nav"
+        aria-label="주 메뉴"
+      >
+
+        <a
+          href="#home"
+          class="nav-link"
+          data-page="home"
+        >
+          HOME
+        </a>
+
+        <a
+          href="#mypage"
+          class="nav-link"
+          data-page="mypage"
+        >
+          MY PAGE
+        </a>
+
+        <a
+          href="#video"
+          class="nav-link"
+          data-page="video"
+        >
+          VIDEO
+        </a>
+
+        <a
+          href="#yearly"
+          class="nav-link"
+          data-page="yearly"
+        >
+          YEARLY
+        </a>
+
+      </nav>
+
+
+      <!--
+        Login / Profile / Notifications
+
+        app.js에서 로그인 상태에 따라
+        동적으로 생성
+      -->
+
+      <div
+        class="header-actions"
+        id="headerActions"
+      >
+
+        <button
+          class="button button-small button-outline"
+          type="button"
+          data-action="login"
+        >
+          LOGIN
+        </button>
+
+      </div>
+
+    </div>
+
+  </header>
+
+
+  <!-- =====================================
+       MAIN CONTENT
+  ====================================== -->
+
+  <main
+    class="main-content"
+    id="app"
+    tabindex="-1"
+    aria-busy="true"
+  >
+
+    <section class="page-loading">
+
+      <div
+        class="loading-spinner"
+        aria-hidden="true"
+      ></div>
+
+      <p>LOADING ARCHIVE</p>
+
+      <span>
+        소모임 데이터를 불러오는 중입니다.
+      </span>
+
+    </section>
+
+  </main>
+
+
+  <!-- =====================================
+       FOOTER
+  ====================================== -->
+
+  <footer class="site-footer">
+
+    <div class="footer-inner">
+
+      <div class="footer-brand">
+
+        <strong>
+          직일동 J-rock 소모임
+        </strong>
+
+        <span>
+          MONTHLY CHALLENGE · PRACTICE · ARCHIVE
+        </span>
+
+      </div>
+
+      <a
+        href="#admin"
+        class="admin-link"
+      >
+        ADMIN
+      </a>
+
+    </div>
+
+  </footer>
+
+
+  <!-- =====================================
+       MOBILE NAVIGATION
+  ====================================== -->
+
+  <nav
+    class="mobile-nav"
+    aria-label="모바일 주 메뉴"
+  >
+
+    <!-- HOME -->
+
+    <a
+      href="#home"
+      class="mobile-nav-link"
+      data-page="home"
+    >
+
+      <svg
+        viewBox="0 0 24 24"
+        width="22"
+        height="22"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.7"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M3 10.5 12 3l9 7.5"></path>
+        <path d="M5 9v12h14V9"></path>
+        <path d="M9 21v-7h6v7"></path>
+      </svg>
+
+      <span>HOME</span>
+
+    </a>
+
+
+    <!-- MY PAGE -->
+
+    <a
+      href="#mypage"
+      class="mobile-nav-link"
+      data-page="mypage"
+    >
+
+      <svg
+        viewBox="0 0 24 24"
+        width="22"
+        height="22"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.7"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="12" cy="8" r="4"></circle>
+        <path d="M4 21v-2a8 8 0 0 1 16 0v2"></path>
+      </svg>
+
+      <span>MY PAGE</span>
+
+    </a>
+
+
+    <!-- VIDEO -->
+
+    <a
+      href="#video"
+      class="mobile-nav-link"
+      data-page="video"
+    >
+
+      <svg
+        viewBox="0 0 24 24"
+        width="22"
+        height="22"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.7"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <rect
+          x="3"
+          y="5"
+          width="18"
+          height="14"
+          rx="3"
+        ></rect>
+        <path d="m10 9 5 3-5 3z"></path>
+      </svg>
+
+      <span>VIDEO</span>
+
+    </a>
+
+
+    <!-- YEARLY -->
+
+    <a
+      href="#yearly"
+      class="mobile-nav-link"
+      data-page="yearly"
+    >
+
+      <svg
+        viewBox="0 0 24 24"
+        width="22"
+        height="22"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.7"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <rect
+          x="3"
+          y="5"
+          width="18"
+          height="16"
+          rx="2"
+        ></rect>
+        <path d="M7 3v4M17 3v4M3 10h18"></path>
+        <path d="M7 14h2M11 14h2M15 14h2"></path>
+        <path d="M7 17h2M11 17h2M15 17h2"></path>
+      </svg>
+
+      <span>YEARLY</span>
+
+    </a>
+
+  </nav>
+
+
+  <!-- =====================================
+       COMMON MODAL
+
+       Login
+       Register
+       Video detail
+       Comments
+       Notifications
+       Member detail
+       Activity management
+       Admin forms
+  ====================================== -->
+
+  <dialog
+    id="dialog"
+    class="modal"
+    aria-label="상세 정보"
+  >
+
+    <div class="modal-shell">
+
+      <button
+        id="modalClose"
+        class="modal-close"
+        type="button"
+        data-action="closeModal"
+        aria-label="닫기"
+      >
+
+        <svg
+          viewBox="0 0 24 24"
+          width="22"
+          height="22"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <path d="m6 6 12 12M18 6 6 18"></path>
+        </svg>
+
+      </button>
+
+      <div
+        id="modalContent"
+        class="modal-content"
+      ></div>
+
+    </div>
+
+  </dialog>
+
+
+  <!-- =====================================
+       TOAST NOTIFICATIONS
+  ====================================== -->
+
+  <div
+    id="toast"
+    class="toast"
+    role="status"
+    aria-live="polite"
+    aria-atomic="true"
+  ></div>
+
+
+  <!-- =====================================
+       JAVASCRIPT DISABLED
+  ====================================== -->
+
+  <noscript>
+
+    <div class="noscript-message">
+
+      <h2>직일동 J-rock 소모임</h2>
+
+      <p>
+        사이트를 이용하려면 브라우저의
+        JavaScript 기능을 활성화해주세요.
+      </p>
+
+    </div>
+
+  </noscript>
+
+
+  <!-- =====================================
+       APPLICATION SCRIPTS
+
+       config.js 먼저 로드
+       app.js 이후 로드
+  ====================================== -->
+
+  <script src="./config.js" defer></script>
+  <script src="./app.js" defer></script>
+
+</body>
+</html>
