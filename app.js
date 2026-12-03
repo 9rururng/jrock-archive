@@ -86,13 +86,15 @@
   const clamp = value =>
     Math.max(0, Math.min(100, num(value)));
 
+  const seoulDate = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  });
+
   function today() {
-    return new Intl.DateTimeFormat("sv-SE", {
-      timeZone: "Asia/Seoul",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    }).format(new Date());
+    return seoulDate.format(new Date());
   }
 
   function dateLabel(value) {
@@ -101,12 +103,7 @@
     const d = new Date(value);
 
     return Number.isFinite(d.getTime())
-      ? new Intl.DateTimeFormat("sv-SE", {
-          timeZone: "Asia/Seoul",
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit"
-        }).format(d).replace(/-/g, ".")
+      ? seoulDate.format(d).replace(/-/g, ".")
       : str(value).slice(0, 10);
   }
 
@@ -327,6 +324,7 @@
     ].includes(str(message).trim());
   }
 
+  const perfPhase = name => window.__JROCK_PERF__?.(name);
   const publicReads = new Map(); // RAM only; authenticated entries are scoped by authVersion.
   const cloneReadData = value => value === undefined ? value : JSON.parse(JSON.stringify(value));
   const pendingReads = new Map();
@@ -380,7 +378,10 @@
       const previous=revisions;revisions=next;revisionTracking=true;lastRevisionSuccess=Date.now();
       if(!previous)return next;
       const changed=revisionKeys.filter(k=>previous[k]!==next[k]);
-      if(!changed.length)return next;
+      if(!changed.length){
+        if(refresh&&S.page==="home"&&homeSnapshot&&!hasCachedRead("home"))void refreshHome().catch(()=>{});
+        return next;
+      }
       const invalid=new Set();
       if(changed.includes("data"))for(const a of ["home","yearly","members","myPage","myActivity","member"])invalid.add(a);
       if(changed.includes("videos")){for(const a of ["videos","home","myPage","yearly","member","video"])invalid.add(a);clearVideoIndex();}
@@ -388,7 +389,7 @@
       if(changed.includes("ranks"))for(const a of ["growthRanks","publicGrowthRanks","growth"])invalid.add(a);
       if(changed.includes("growth"))invalid.add("growth");
       if(changed.includes("profiles")){invalid.add("publicProfiles");invalidateProfileRead();}
-      if(invalid.size)invalidateReads([...invalid]);
+      if(invalid.size)invalidateReads([...invalid],!changed.includes("videos"));
       if(changed.includes("profiles"))scheduleProfiles();
       if(refresh)onDataRevisionChanged(changed);
       return next;
@@ -400,7 +401,9 @@
   function onDataRevisionChanged(changed){
     if(S.writing||dialog.open||S.revalidating){for(const key of changed)deferredRevisionRefresh.add(key);return;}
     if(S.page==="video"&&changed.includes("videos"))void filterVideos(videoFilters);
-    else if(S.page==="home"||S.page==="yearly"){
+    else if(S.page==="home"){
+      if(changed.includes("data")||changed.includes("videos"))void refreshHome().catch(()=>{});
+    }else if(S.page==="yearly"){
       if(changed.includes("data")||changed.includes("videos"))void render();
     }else if(S.page==="mypage"){
       if(changed.includes("data")||changed.includes("videos"))void S.refreshMyPage?.("remoteData");
@@ -409,8 +412,16 @@
   }
   const deferredRevisionRefresh=new Set();
   function flushRevisionRefresh(){if(!deferredRevisionRefresh.size||S.writing||dialog.open||S.revalidating)return;const changed=[...deferredRevisionRefresh];deferredRevisionRefresh.clear();onDataRevisionChanged(changed);}
-  function invalidateReads(actions) {
-    if (!actions) { cacheGeneration++; publicReads.clear(); pendingReads.clear(); return; }
+  function invalidateReads(actions, keepHomeVideos = false) {
+    if (!actions) { homeSnapshot=null; cacheGeneration++; publicReads.clear(); pendingReads.clear(); return; }
+    if (!keepHomeVideos && actions.includes("home") && homeSnapshot) {
+      homeSnapshot={...homeSnapshot,recent_videos:[]};
+      delete homeBlocks.videos;
+      for(const video of app.querySelectorAll("[data-home-videos] .video-card")){
+        S.videos.delete(str(video.querySelector('[data-action="openVideo"]')?.dataset.id));
+        video.remove();
+      }
+    }
     for (const action of actions) readGenerations.set(action,(readGenerations.get(action)||0)+1);
     const matches = key => actions.includes(JSON.parse(key)[2]);
     for (const key of publicReads.keys()) if (matches(key)) publicReads.delete(key);
@@ -428,13 +439,21 @@
     const key = readKey(action,data,mode);
     const ttl = publicOnly ? publicTTL[action] : privateTTL[action];
     const cached = publicReads.get(key);
-    if (ttl && useCachedRead(cached,action)) return Promise.resolve(cloneReadData(cached.data));
-    if (pendingReads.has(key)) return pendingReads.get(key).then(cloneReadData);
+    if (ttl && useCachedRead(cached,action)) {
+      perfPhase("cache:hit:"+action);
+      return Promise.resolve(cloneReadData(cached.data));
+    }
+    if (pendingReads.has(key)) {
+      perfPhase("cache:inflight:"+action);
+      return pendingReads.get(key).then(cloneReadData);
+    }
+    perfPhase("cache:miss:"+action);
     const generation = cacheGeneration, actionGeneration=readGenerations.get(action)||0;
     const task = apiNetwork(action,data,mode).then(result => {
       if (ttl && generation === cacheGeneration && actionGeneration === (readGenerations.get(action)||0) && !result?.pending) {
         if (publicReads.size >= 80) publicReads.delete(publicReads.keys().next().value);
-        publicReads.set(key,{data:cloneReadData(result),until:Date.now()+ttl});
+        // Callers receive copies; the cache can keep sole ownership of the fetch result.
+        publicReads.set(key,{data:result,until:Date.now()+ttl});
       }
       return result;
     }).finally(() => { if (pendingReads.get(key) === task) pendingReads.delete(key); });
@@ -554,6 +573,7 @@
 
   function clearPrivateData() {
     invalidateReads();
+    homeBlocks={};homeRenderedVersion=-1;
     pageState.clear(); renderedPage=""; revisions=null;revisionTracking=false;revisionTask=null;lastRevisionCheck=0;lastRevisionSuccess=0;revisionAgain=false;deferredRevisionRefresh.clear();
     S.myOwnType="assignments";S.myCollectionTab="";
     S.authVersion++;
@@ -658,11 +678,16 @@
   function memberProfile(id,nickname,size="sm") {
     return `<span class="member-profile member-profile-${size}" data-member-profile data-profile-id="${esc(id)}" data-profile-name="${esc(nickname || "회원")}">${profileInner(profileLookup(id,nickname),nickname)}</span>`;
   }
+  const hydratedProfiles = new WeakMap();
   function hydrateProfiles() {
     document.querySelectorAll("[data-member-profile]").forEach(node=>{
       const id=node.dataset.profileId, name=node.dataset.profileName;
-      const html=profileInner(profileLookup(id,name),name);
-      if(node.innerHTML!==html && node.dataset.profileMarkup!==html){node.innerHTML=html;node.dataset.profileMarkup=html;}
+      const profile = profileLookup(id,name);
+      const previous = hydratedProfiles.get(node);
+      if (previous && previous.profile === profile && previous.name === name) return;
+      const html = profileInner(profile,name);
+      if (html !== previous?.html && html !== node.innerHTML) node.innerHTML = html;
+      hydratedProfiles.set(node,{profile,name,html});
     });
   }
   function refreshPublicProfiles(force=false) {
@@ -1210,10 +1235,40 @@
       ) || "UNKNOWN";
   }
 
-  async function homePage(version) {
-    const data = await read("home");
+  let homeSnapshot = null;
+  let homeRenderedVersion = -1;
+  let homeRequest = 0;
+  let homeBlocks = {};
 
-    if (version !== S.pageVersion) return;
+  async function refreshHome(version = S.pageVersion) {
+    const request = ++homeRequest;
+    const cache = cacheGeneration;
+    const generation = readGenerations.get("home") || 0;
+    try {
+      const data = await read("home");
+      if (request !== homeRequest || version !== S.pageVersion || cache !== cacheGeneration || generation !== (readGenerations.get("home") || 0)) return;
+      if (!data || !Array.isArray(data.members)) {
+        invalidateReads(["home"],true);
+        throw new Error("HOME 응답 형식이 올바르지 않습니다.");
+      }
+      drawHome(data, version);
+      homeSnapshot = data;
+    } catch (error) {
+      if (request === homeRequest && version === S.pageVersion && homeRenderedVersion !== version) throw error;
+    }
+  }
+
+  async function homePage(version) {
+    if (!homeSnapshot) return refreshHome(version);
+    const cached = hasCachedRead("home");
+    perfPhase(cached ? "home:snapshot-hit" : "home:snapshot-stale");
+    drawHome(cached ? homeSnapshot : {...homeSnapshot,recent_videos:[]},version);
+    if (!cached) void refreshHome(version);
+  }
+
+  function drawHome(data, version) {
+    perfPhase("home:html:start");
+    const fresh = homeRenderedVersion !== version;
 
     const members = arr(data.members).filter(
       m => m.activity_status !== "WITHDRAWN"
@@ -1249,8 +1304,8 @@
       (total ? completed / total * 100 : 0)
     );
 
-    app.innerHTML = `
-      <section class="home-hero">
+    const markup = `
+      <section class="home-hero" data-home-block="summary">
         <span class="eyebrow">MONTHLY CHALLENGE</span>
         <h1 class="monthly-title">${esc(month)} ${year}</h1>
 
@@ -1278,7 +1333,7 @@
         </details>
       </section>
 
-      <section class="panel">
+      <section class="panel" data-home-block="members">
         <details id="homeMembers" ${S.homeMembersOpen ? "open" : ""}>
         <summary class="home-members-summary">MEMBERS <span class="muted small">멤버 현황판</span></summary>
         <div id="homeMembersBody"></div>
@@ -1298,9 +1353,36 @@
 
       ${section("RECENT VIDEOS", videoGrid(videos),
         button("전체 보기", "goVideo", "", "button-small button-outline")
-      )}
+      ).replace("<section ", "<section data-home-videos ")}
     `;
-    $("monthlyCompletion").addEventListener("toggle", event => {
+    perfPhase("home:html:end");
+    const values = {
+      summary: JSON.stringify([year,monthNumber,completed,total,rate,onTime,late,incomplete,paused]),
+      members: JSON.stringify(members),
+      challenges: JSON.stringify([year,monthNumber,members]),
+      videos: JSON.stringify(videos)
+    };
+    const changed = key => fresh || values[key] !== homeBlocks[key];
+    perfPhase("home:dom:start");
+    if (fresh) {
+      app.innerHTML = markup;
+    } else if (Object.keys(values).some(changed)) {
+      const next = document.createElement("template");
+      next.innerHTML = markup;
+      for (const [key, selector] of Object.entries({
+        summary:"[data-home-block=summary]", members:"[data-home-block=members]",
+        challenges:".section:has(#homeChallenges)", videos:"[data-home-videos]"
+      })) {
+        if (!changed(key)) continue;
+        const oldBlock=app.querySelector(selector), newBlock=next.content.querySelector(selector);
+        const oldDetails=oldBlock.querySelector("details"), newDetails=newBlock.querySelector("details");
+        if(oldDetails&&newDetails)newDetails.open=oldDetails.open;
+        oldBlock.replaceWith(newBlock);
+      }
+    }
+    perfPhase("home:dom:end");
+    perfPhase("home:listeners:start");
+    if (changed("summary")) $("monthlyCompletion").addEventListener("toggle", event => {
       if (event.currentTarget.isConnected) S.homeCompletionOpen = event.currentTarget.open;
     });
     const memberPanel=$("homeMembers"),challengePanel=$("homeChallenges");
@@ -1345,9 +1427,17 @@
             }).join("") || empty("등록된 과제곡이 없습니다.")}
           </div>
 `;};
-    memberPanel.addEventListener("toggle",()=>{if(memberPanel.isConnected){S.homeMembersOpen=memberPanel.open;mountMembers();}});
-    challengePanel.addEventListener("toggle",mountChallenges);
-    mountMembers();
+    if (changed("members")) {
+      memberPanel.addEventListener("toggle",()=>{if(memberPanel.isConnected){S.homeMembersOpen=memberPanel.open;mountMembers();}});
+      mountMembers();
+    }
+    if (changed("challenges")) {
+      challengePanel.addEventListener("toggle",mountChallenges);
+      mountChallenges();
+    }
+    homeRenderedVersion = version;
+    homeBlocks = values;
+    perfPhase("home:listeners:end");
   }
 
   /* ================================================
@@ -1387,8 +1477,13 @@
     videoListingCache.clear();
   }
 
+  function videoFilterEntries(filters) {
+    return Object.entries(filters).filter(([, value]) => value !== "")
+      .sort(([a],[b]) => a.localeCompare(b));
+  }
+
   function videoIndexKey(action, filters) {
-    return JSON.stringify([action,Object.entries(filters).filter(([, value]) => value !== "")]);
+    return JSON.stringify([action,videoFilterEntries(filters)]);
   }
 
   function readVideoIndex(action, filters = {}) {
@@ -1397,7 +1492,7 @@
     if(useCachedRead(cached,action))return cached.request;
     if(cached){videoIndexCache.delete(key);videoListingCache.delete(key);}
     if (videoIndexCache.size >= 64) { const oldest=videoIndexCache.keys().next().value; videoIndexCache.delete(oldest); videoListingCache.delete(oldest); }
-    const request = read(action, filters).catch(error => {
+    const request = read(action, Object.fromEntries(videoFilterEntries(filters))).catch(error => {
       if (videoIndexCache.get(key)?.request === request) videoIndexCache.delete(key);
       throw error;
     });
@@ -1492,8 +1587,20 @@
         const more = document.createElement("button");
         more.className = "button";
         more.textContent = "영상 더 보기";
+        const prefetchNext = () => {
+          const cursor=listing.cursor;
+          if(!cursor||navigator.connection?.saveData)return;
+          const prefetch=()=>{
+            if(current()&&videoListingCache.get(key)===listing&&listing.cursor===cursor){
+              void readVideoIndex("videos",{...filters,cursor}).catch(()=>{});
+            }
+          };
+          if(window.requestIdleCallback)window.requestIdleCallback(prefetch,{timeout:250});
+          else setTimeout(prefetch,50);
+        };
         more.onclick = async () => {
           more.disabled = true;
+          perfPhase("video:more:handler");
           try {
             const page = listing.cursor ? await readVideoIndex("videos", {...filters,cursor:listing.cursor}) : null;
             if (!current() || videoListingCache.get(key)!==listing) return;
@@ -1503,14 +1610,19 @@
             const newItems = items.filter(video => !S.videos.has(str(video.video_id)));
             listing.videos.push(...newItems);
             rememberVideos(newItems);
-            target.querySelector(".video-grid").insertAdjacentHTML("beforeend",
-              newItems.map(v=>videoCard(v,false)).join(""));
+            perfPhase("video:more:html:start");
+            const markup=newItems.map(v=>videoCard(v,false)).join("");
+            perfPhase("video:more:html:end");
+            target.querySelector(".video-grid").insertAdjacentHTML("beforeend",markup);
+            perfPhase("video:more:dom");
             if (!listing.cursor && (page || listing.shown >= videos.length)) more.remove();
+            else prefetchNext();
           } catch (error) {
             if (current()) toast(error.message,"error");
           } finally { more.disabled = false; }
         };
         target.append(more);
+        prefetchNext();
       }
     } catch (error) {
       if (
@@ -1853,21 +1965,27 @@
       const max=info?.v2?cost:legacyCost,progress=info?.v2?num(info.level_xp):legacyProgress;
       root.innerHTML=`<div class="my-level-line"><strong>Lv. ${level}</strong><span>${xp.toLocaleString("ko-KR")} XP</span></div>${Number.isFinite(max)&&max>0?`<progress aria-label="레벨 경험치" max="${max}" value="${Math.max(0,Math.min(progress,max))}"></progress><p class="small muted">다음 레벨까지 ${Math.max(0,max-progress)} XP</p>`:""}`;
     }
-    async function loadGrowthSummary(withRanks=true){
+    async function loadGrowthSummary(){
       const loadVersion=++rankPromiseVersion;
-      try{
-        const info=await member("growth",{summary:true,collection_counts:true});
-        if(!active()||loadVersion!==rankPromiseVersion)return;
+      const current=()=>active()&&loadVersion===rankPromiseVersion;
+      const level=member("growth",{summary:true,collection_counts:true}).then(info=>{
+        if(!current())return;
         displayLevel(info);
-        if(!withRanks||!canReadRank||info?.pending||info?.read_only)return;
+        if(info?.read_only)$("myRankInfo").replaceChildren();
+      }).catch(error=>{
+        if(current())$("myLevelInfo").innerHTML=`<p class="muted">${esc(error.message)}</p>${button("다시 시도","retryMyGrowth","","button-small")}`;
+      });
+      const ranks=async()=>{
+        if(!canReadRank)return;
         const root=$("myRankInfo");
         root.innerHTML='<div class="my-rank-pair"><div><span class="muted small">XP 순위</span><strong data-rank="xp">조회 중</strong></div><div><span class="muted small">업적 순위</span><strong data-rank="achievements">조회 중</strong></div></div>';
         await Promise.all(["xp","achievements"].map(async metric=>{
           const slot=root.querySelector(`[data-rank="${metric}"]`);
-          try{const rows=await member("growthRanks",{metric,scope:"mine"});if(!active()||loadVersion!==rankPromiseVersion||!slot.isConnected)return;const own=Array.isArray(rows)?rows.find(r=>r.mine===true):null;slot.textContent=own&&num(own.rank)>0?`${num(own.rank)}위`:rows?.pending?"집계 준비 중":"—";}
-          catch{if(active()&&slot.isConnected)slot.textContent="조회 실패";}
+          try{const rows=await member("growthRanks",{metric,scope:"mine"});if(!current()||!slot.isConnected)return;const own=Array.isArray(rows)?rows.find(r=>r.mine===true):null;slot.textContent=own&&num(own.rank)>0?`${num(own.rank)}위`:rows?.pending?"집계 준비 중":"—";}
+          catch{if(current()&&slot.isConnected)slot.textContent="조회 실패";}
         }));
-      }catch(error){if(active()&&loadVersion===rankPromiseVersion)$("myLevelInfo").innerHTML=`<p class="muted">${esc(error.message)}</p>${button("다시 시도","retryMyGrowth","","button-small")}`;}
+      };
+      await Promise.all([level,ranks()]);
     }
     const loaders=new Map();
     function rememberOwn(items){for(const v of items)S.ownVideos.set(str(v.video_id),v);rememberVideos(items);}
@@ -4060,7 +4178,7 @@
     if(version===S.pageVersion)window.scrollTo(0,state.scroll);
   }
   function routeCached(page){
-    if(page==="home")return hasCachedRead("home");
+    if(page==="home")return Boolean(homeSnapshot)||hasCachedRead("home");
     if(page==="yearly")return hasCachedRead("yearly",{year:S.year});
     if(page==="video")return useCachedRead(videoIndexCache.get(videoIndexKey("videos",videoFilters)),"videos");
     if(page==="mypage")return !S.memberToken||hasCachedRead("myPage",{year:S.year,section:"summary",activity_summary:true},"member");
@@ -4078,6 +4196,7 @@
     S.ownVideos.clear();
 
     S.page = currentPage();
+    perfPhase("route:start:"+S.page);
     if (S.readOnly && !["mypage","achievements","admin"].includes(S.page)) {
       navigate("mypage");
       return;
@@ -4087,8 +4206,11 @@
     renderHeader();
 
     app.setAttribute("aria-busy", "true");
-    if(!routeCached(S.page))app.innerHTML = heading(S.page.toUpperCase()) +
-      '<div class="page-skeleton" aria-hidden="true"></div>';
+    if(!routeCached(S.page)){
+      perfPhase("route:skeleton:"+S.page);
+      app.innerHTML = heading(S.page.toUpperCase()) +
+        '<div class="page-skeleton" aria-hidden="true"></div>';
+    }
 
     document.title = `${SITE_NAME} · ${S.page.toUpperCase()}`;
 
@@ -4174,7 +4296,9 @@
 
     try {
       if (S.memberToken) {
+        perfPhase("session:resume:start");
         await member("sessionCheck");
+        perfPhase("session:resume:end");
       }
       if (S.adminToken && page === "admin") await admin("adminSession");
       if (authVersion === S.authVersion && pageVersion === S.pageVersion) { pollNotifications(); scheduleProfiles();void checkDataRevisions(); }
@@ -4202,6 +4326,7 @@
 
     if (!el) return;
 
+    perfPhase("click:handler");
     event.preventDefault();
 
     if (
@@ -4367,6 +4492,7 @@
   ================================================ */
 
   function initialize() {
+    for (const link of document.querySelectorAll("link[data-font-stylesheet]")) link.rel = "stylesheet";
     if (!API_URL) {
       app.innerHTML = errorHtml(
         new Error("config.js 연결 설정을 확인해주세요.")
@@ -4378,8 +4504,8 @@
 
     consumeInviteFragment();
     renderHeader();
-    void checkDataRevisions();
     render();
+    void checkDataRevisions();
     pollNotifications();
     if(typeof MutationObserver!=="undefined"){
       new MutationObserver(records=>{
