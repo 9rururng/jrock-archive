@@ -51,6 +51,7 @@
     notificationOffset: 0,
     adminOffset: 0,
     adminTab: "members",
+    homeCompletionOpen: true,
     polling: false,
     writing: false,
     revalidating: false,
@@ -408,6 +409,7 @@
       throw new Error(message);
     }
 
+    if (mode !== "read" && VIDEO_INDEX_MUTATIONS.has(action)) clearVideoIndex();
     return result.data;
   }
 
@@ -436,6 +438,8 @@
     S.mentionVersion++;
 
     S.videos.clear();
+    clearVideoIndex();
+    videoFilters = {paged:1};
     S.ownVideos.clear();
     S.likeLocks.clear();
     S.comments = [];
@@ -792,7 +796,8 @@
           required: true, max: 30
         }) +
         field("초대코드", "invite_code", "", {
-          required: true, pin: true
+          required: true, autocomplete: "off",
+          help: "관리자가 발급한 16자리 영문·숫자 초대코드를 입력해주세요."
         }) +
         field("새 PIN", "pin", "", {
           required: true, pin: true, type: "password"
@@ -933,7 +938,8 @@
     const duration = metadataFresh(video)
       ? durationLabel(video.duration) : "";
 
-    return `<article class="video-card ${type}" data-type="${type}">
+    return `<article class="video-card ${type}" data-type="${type}"
+      ${S.memberToken && video.visibility !== "PUBLIC" ? "data-member-video" : ""}>
       <div class="video-card-header">
         <button type="button"
           class="video-nickname ${type} button-ghost"
@@ -1066,14 +1072,15 @@
         <span class="eyebrow">MONTHLY CHALLENGE</span>
         <h1 class="monthly-title">${esc(month)} ${year}</h1>
 
-        <div class="monthly-summary">
-          <div>
+        <details id="monthlyCompletion" ${S.homeCompletionOpen ? "open" : ""}>
+        <summary class="monthly-summary">
+          <span>
             <span class="muted small">월간 과제 완료 현황</span>
-            <h2>${completed} / ${total} MEMBERS</h2>
-          </div>
+            <strong class="monthly-member-count">${completed} / ${total} MEMBERS</strong>
+          </span>
           <strong class="completion-rate"
             style="color:#50E35B">${Number(rate.toFixed(1))}%</strong>
-        </div>
+        </summary>
 
         <div class="progress-track">
           <div class="progress-fill"
@@ -1086,6 +1093,7 @@
           ${stat("미완료", incomplete)}
           ${stat("활동 중단", paused, "paused")}
         </div>
+        </details>
       </section>
 
       ${section("MEMBERS", `
@@ -1144,6 +1152,9 @@
         button("전체 보기", "goVideo", "", "button-small button-outline")
       )}
     `;
+    $("monthlyCompletion").addEventListener("toggle", event => {
+      if (event.currentTarget.isConnected) S.homeCompletionOpen = event.currentTarget.open;
+    });
   }
 
   /* ================================================
@@ -1168,10 +1179,38 @@
       </option>`).join("");
   }
 
+  // 조회한 영상 목록과 페이지는 같은 탭의 현재 로그인 상태에서 재사용한다.
+  const videoIndexCache = new Map();
+  const videoListingCache = new Map();
+  let videoFilters = {paged:1};
+  const VIDEO_INDEX_MUTATIONS = new Set([
+    "addAssignment", "addPractice", "updateVideo", "deleteVideo", "saveChallenge", "setVideoLike",
+    "myPause", "myResume", "adminCreateMember", "adminRenameMember", "adminPauseMember",
+    "adminResumeMember", "adminWithdrawMember", "adminRejoinMember", "adminMoveAssignment", "adminClearCache"
+  ]);
+
+  function clearVideoIndex() {
+    videoIndexCache.clear();
+    videoListingCache.clear();
+  }
+
+  function videoIndexKey(action, filters) {
+    return JSON.stringify([action,Object.entries(filters).filter(([, value]) => value !== "")]);
+  }
+
+  function readVideoIndex(action, filters = {}) {
+    const key = videoIndexKey(action,filters);
+    if (videoIndexCache.has(key)) return videoIndexCache.get(key);
+    const request = read(action, filters).catch(error => {
+      if (videoIndexCache.get(key) === request) videoIndexCache.delete(key);
+      throw error;
+    });
+    videoIndexCache.set(key, request);
+    return request;
+  }
+
   async function videoPage(version) {
-    const members = read("members");
-    const initialVideos = read("videos", {paged:1})
-      .then(data => ({data}), error => ({error}));
+    const members = readVideoIndex("members");
 
     app.innerHTML = heading(
       "VIDEO", "소모임의 과제 및 연습 영상 아카이브"
@@ -1203,21 +1242,24 @@
       <div id="videoResults">${loading()}</div>
     `;
 
+    $("filterType").value = videoFilters.type || "";
+    $("filterYear").value = videoFilters.year || "";
+    $("filterMonth").value = videoFilters.month || "";
+
     members.then(result => {
       if (version !== S.pageVersion) return;
       S.members = list(result,"members");
       $("filterMember").insertAdjacentHTML("beforeend",S.members.map(m =>
         `<option value="${esc(m.member_id)}">${esc(m.nickname)}${m.activity_status === "WITHDRAWN" ? " (탈퇴)" : ""}</option>`
       ).join(""));
+      $("filterMember").value = videoFilters.member_id || "";
     }).catch(error => {
       if (version === S.pageVersion) toast("회원 필터: " + error.message,"error");
     });
-    const filterVersion = S.filterVersion;
-    const firstPage = await initialVideos;
-    if (version === S.pageVersion && filterVersion === S.filterVersion) await filterVideos(firstPage);
+    await filterVideos(videoFilters);
   }
 
-  async function filterVideos(initialVideos) {
+  async function filterVideos(savedFilters) {
     const target = $("videoResults");
     if (!target) return;
 
@@ -1227,43 +1269,47 @@
     target.innerHTML = loading();
 
     try {
-      if (initialVideos?.error) throw initialVideos.error;
-      const filters = {
+      const filters = savedFilters || {
         paged:1,
         type: $("filterType")?.value || "",
         year: $("filterYear")?.value || "",
         month: $("filterMonth")?.value || "",
         member_id: $("filterMember")?.value || ""
       };
-      const result = initialVideos ? initialVideos.data : await read("videos", filters);
+      videoFilters = filters;
+      const key = videoIndexKey("videos",filters);
+      const result = await readVideoIndex("videos", filters);
       const current = () => version === S.filterVersion && pageVersion === S.pageVersion;
       if (!current()) return;
 
       const videos = list(result, "videos");
       const pageSize = 12;
+      const listing = videoListingCache.get(key) || {
+        videos:videos.slice(0,pageSize), shown:pageSize, cursor:result?.next_cursor
+      };
+      videoListingCache.set(key,listing);
       S.videos.clear();
-      rememberVideos(videos.slice(0,pageSize));
+      rememberVideos(listing.videos);
       $("videoCount").textContent = `${result?.total ?? videos.length} VIDEOS`;
-      target.innerHTML = videoGrid(videos.slice(0,pageSize));
-      let shown = pageSize;
-      let cursor = result?.next_cursor;
-      if (cursor || shown < videos.length) {
+      target.innerHTML = videoGrid(listing.videos);
+      if (listing.cursor || listing.shown < videos.length) {
         const more = document.createElement("button");
         more.className = "button";
         more.textContent = "영상 더 보기";
         more.onclick = async () => {
           more.disabled = true;
           try {
-            const page = cursor ? await read("videos", {...filters,cursor}) : null;
+            const page = listing.cursor ? await readVideoIndex("videos", {...filters,cursor:listing.cursor}) : null;
             if (!current()) return;
-            const items = page ? list(page,"videos") : videos.slice(shown,shown+pageSize);
-            cursor = page?.next_cursor;
-            shown += items.length;
+            const items = page ? list(page,"videos") : videos.slice(listing.shown,listing.shown+pageSize);
+            listing.cursor = page?.next_cursor;
+            listing.shown += items.length;
             const newItems = items.filter(video => !S.videos.has(str(video.video_id)));
+            listing.videos.push(...newItems);
             rememberVideos(newItems);
             target.querySelector(".video-grid").insertAdjacentHTML("beforeend",
               newItems.map(v=>videoCard(v,false)).join(""));
-            if (!cursor && (page || shown >= videos.length)) more.remove();
+            if (!listing.cursor && (page || listing.shown >= videos.length)) more.remove();
           } catch (error) {
             if (current()) toast(error.message,"error");
           } finally { more.disabled = false; }
@@ -3401,6 +3447,7 @@
 
     switch (action) {
       case "refresh":
+        clearVideoIndex();
         closeModal();
         return render();
 
@@ -3703,8 +3750,9 @@
           await videoPage(version);
           break;
         case "achievements":
-          app.innerHTML = heading("업적") + (S.memberToken ? '<div id="growthBook"></div>' : button("로그인", "login"));
+          app.innerHTML = heading("업적") + '<div id="growthBook"></div>';
           if (S.memberToken) await GrowthView.dashboard($("growthBook"), member, today(), true);
+          else await GrowthView.publicCatalog($("growthBook"));
           break;
         case "yearly":
           await yearlyPage(version);
@@ -3903,11 +3951,17 @@
     const filters = captureFilters();
     const videoId = S.videoId;
     const scrollY = window.scrollY;
+    const visibleVideo = page === "video" && !dialog.open && $("videoResults");
+    const videoControls = visibleVideo ? [$("videoFilters"),visibleVideo] : [];
 
     try {
-      // 이전 비공개 화면을 먼저 제거한다.
-      closeModal();
-      app.innerHTML = loading("접근 권한을 확인하는 중입니다.");
+      if (visibleVideo) {
+        videoControls.forEach(el => { el.inert = true; });
+        visibleVideo.classList.add("video-session-check");
+      } else {
+        closeModal();
+        app.innerHTML = loading("접근 권한을 확인하는 중입니다.");
+      }
 
       if (S.memberToken && !S.readOnly) {
         await member("myActivity");
@@ -3921,6 +3975,11 @@
         authVersion !== S.authVersion ||
         page !== currentPage()
       ) return;
+
+      if (visibleVideo?.isConnected) {
+        pollNotifications();
+        return;
+      }
 
       await render();
 
@@ -3959,6 +4018,8 @@
         app.innerHTML = errorHtml(error);
       }
     } finally {
+      if (visibleVideo) visibleVideo.classList.remove("video-session-check");
+      videoControls.forEach(el => { el.inert = false; });
       S.revalidating = false;
     }
   }

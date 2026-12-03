@@ -1,0 +1,502 @@
+[
+  {
+    "id": "P001",
+    "category": "누적 연습",
+    "name": "첫 피킹",
+    "condition": "누적 연습 영상 1개",
+    "rarity": "COMMON",
+    "xp": 20,
+    "visibility": "PUBLIC",
+    "reward_icon_id": "icon-001"
+  },
+  {
+    "id": "P002",
+    "category": "누적 연습",
+    "name": "기타와 친해지는 중",
+    "condition": "누적 연습 영상 5개 + 서로 다른 연습일 3 이상, 누적 활동 월 1 이상",
+    "rarity": "COMMON",
+    "xp": 20,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P003",
+    "category": "누적 연습",
+    "name": "열 번째 리프",
+    "condition": "누적 연습 영상 10개 + 서로 다른 연습일 3 이상, 누적 활동 월 1 이상",
+    "rarity": "COMMON",
+    "xp": 20,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P004",
+    "category": "누적 연습",
+    "name": "손끝의 기억",
+    "condition": "누적 연습 영상 25개 + 서로 다른 연습일 6 이상, 누적 활동 월 2 이상",
+    "rarity": "UNCOMMON",
+    "xp": 40,
+    "visibility": "PUBLIC",
+    "reward_icon_id": "icon-002"
+  },
+  {
+    "id": "P005",
+    "category": "누적 연습",
+    "name": "기타가 일상이 될 때",
+    "condition": "누적 연습 영상 50개 + 서로 다른 연습일 12 이상, 누적 활동 월 3 이상",
+    "rarity": "UNCOMMON",
+    "xp": 40,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P006",
+    "category": "누적 연습",
+    "name": "백 번의 도전",
+    "condition": "누적 연습 영상 100개 + 서로 다른 연습일 25 이상, 누적 활동 월 6 이상",
+    "rarity": "RARE",
+    "xp": 80,
+    "visibility": "PUBLIC",
+    "reward_icon_id": "icon-003"
+  },
+  {
+    "id": "P007",
+    "category": "누적 연습",
+    "name": "쌓여가는 사운드",
+    "condition": "누적 연습 영상 200개 + 서로 다른 연습일 50 이상, 누적 활동 월 11 이상",
+    "rarity": "RARE",
+    "xp": 80,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P008",
+    "category": "누적 연습",
+    "name": "리프 수집가",
+    "condition": "누적 연습 영상 300개 + 서로 다른 연습일 75 이상, 누적 활동 월 12 이상",
+    "rarity": "EPIC",
+    "xp": 150,
+    "visibility": "PUBLIC",
+    "reward_icon_id": "icon-004"
+  },
+  {
+    "id": "P009",
+    "category": "누적 연습",
+    "name": "기타와 동거 중",
+    "condition": "누적 연습 영상 500개 + 서로 다른 연습일 100 이상, 누적 활동 월 12 이상",
+    "rarity": "LEGENDARY",
+    "xp": 300,
+    "visibility": "PUBLIC",
+    "reward_icon_id": "icon-005"
+  },
+  {
+    "id": "P010",
+    "category": "누적 연습",
+    "name": "천 개의 리프",
+    "condition": "누적 연습 영상 1000개 + 서로 다른 연습일 100 이상, 누적 활동 월 12 이상",
+    "rarity": "MYTHIC",
+    "xp": 500,
+    "visibility": "PUBLIC",
+    "reward_icon_id": "icon-091"
+  },
+  {
+    "id": "P011",
+    "category": "과제",
+    "name": "첫 번째 약속",
+    "condition": "정상 과제 완료 월 1개월",
+    "rarity": "COMMON",
+    "xp": 20,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P012",
+    "category": "과제",
+    "name": "석 달의 약속",
+    "condition": "정상 과제 완료 월 3개월",
+    "rarity": "COMMON",
+    "xp": 20,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P013",
+    "category": "과제",
+    "name": "반년의 성실함",
+    "condition": "정상 과제 완료 월 6개월",
+    "rarity": "UNCOMMON",
+    "xp": 40,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P014",
+    "category": "과제",
+    "name": "열두 번의 약속",
+    "condition": "정상 과제 완료 월 12개월",
+    "rarity": "RARE",
+    "xp": 80,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P015",
+    "category": "과제",
+    "name": "열여덟 번의 도전",
+    "condition": "정상 과제 완료 월 18개월",
+    "rarity": "RARE",
+    "xp": 80,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P016",
+    "category": "과제",
+    "name": "두 해의 기록",
+    "condition": "정상 과제 완료 월 24개월",
+    "rarity": "EPIC",
+    "xp": 150,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P017",
+    "category": "과제",
+    "name": "서른 번의 약속",
+    "condition": "정상 과제 완료 월 30개월",
+    "rarity": "EPIC",
+    "xp": 150,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P018",
+    "category": "과제",
+    "name": "삼 년의 약속",
+    "condition": "정상 과제 완료 월 36개월",
+    "rarity": "LEGENDARY",
+    "xp": 300,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P019",
+    "category": "과제",
+    "name": "흔들리지 않는 리듬",
+    "condition": "정상 과제 완료 월 48개월",
+    "rarity": "LEGENDARY",
+    "xp": 300,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P020",
+    "category": "과제",
+    "name": "오 년의 무대",
+    "condition": "정상 과제 완료 월 60개월",
+    "rarity": "MYTHIC",
+    "xp": 500,
+    "visibility": "PUBLIC",
+    "reward_icon_id": "icon-092"
+  },
+  {
+    "id": "P021",
+    "category": "꾸준함",
+    "name": "세 번의 시작",
+    "condition": "누적 활동일 3일",
+    "rarity": "COMMON",
+    "xp": 20,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P022",
+    "category": "꾸준함",
+    "name": "일곱 번의 시작",
+    "condition": "누적 활동일 7일",
+    "rarity": "COMMON",
+    "xp": 20,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P023",
+    "category": "꾸준함",
+    "name": "한 달 분량의 열정",
+    "condition": "누적 활동일 30일",
+    "rarity": "UNCOMMON",
+    "xp": 40,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P024",
+    "category": "꾸준함",
+    "name": "예순 번의 기록",
+    "condition": "누적 활동일 60일",
+    "rarity": "UNCOMMON",
+    "xp": 40,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P025",
+    "category": "꾸준함",
+    "name": "백일의 기타",
+    "condition": "누적 활동일 100일",
+    "rarity": "RARE",
+    "xp": 80,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P026",
+    "category": "꾸준함",
+    "name": "200일의 사운드",
+    "condition": "누적 활동일 200일",
+    "rarity": "RARE",
+    "xp": 80,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P027",
+    "category": "꾸준함",
+    "name": "365일의 기록",
+    "condition": "누적 활동일 365일",
+    "rarity": "EPIC",
+    "xp": 150,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P028",
+    "category": "꾸준함",
+    "name": "500일의 여정",
+    "condition": "누적 활동일 500일",
+    "rarity": "EPIC",
+    "xp": 150,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P029",
+    "category": "꾸준함",
+    "name": "계속되는 선율",
+    "condition": "누적 활동일 750일",
+    "rarity": "LEGENDARY",
+    "xp": 300,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P030",
+    "category": "꾸준함",
+    "name": "천 번의 하루",
+    "condition": "누적 활동일 1000일",
+    "rarity": "LEGENDARY",
+    "xp": 300,
+    "visibility": "PUBLIC",
+    "reward_icon_id": "icon-094"
+  },
+  {
+    "id": "P031",
+    "category": "월간",
+    "name": "가볍게 시작",
+    "condition": "한 달 최대 활동일 2일 + 누적 활동 월 2 이상, 기준 충족 월 2 이상",
+    "rarity": "COMMON",
+    "xp": 20,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P032",
+    "category": "월간",
+    "name": "주말의 기타리스트",
+    "condition": "한 달 최대 활동일 4일 + 누적 활동 월 3 이상, 기준 충족 월 2 이상",
+    "rarity": "COMMON",
+    "xp": 20,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P033",
+    "category": "월간",
+    "name": "제법 꾸준한데?",
+    "condition": "한 달 최대 활동일 6일 + 누적 활동 월 4 이상, 기준 충족 월 2 이상",
+    "rarity": "UNCOMMON",
+    "xp": 40,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P034",
+    "category": "월간",
+    "name": "일상의 리듬",
+    "condition": "한 달 최대 활동일 8일 + 누적 활동 월 5 이상, 기준 충족 월 2 이상",
+    "rarity": "UNCOMMON",
+    "xp": 40,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P035",
+    "category": "월간",
+    "name": "기타 생활자",
+    "condition": "한 달 최대 활동일 10일 + 누적 활동 월 6 이상, 기준 충족 월 2 이상",
+    "rarity": "RARE",
+    "xp": 80,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P036",
+    "category": "월간",
+    "name": "열두 번의 연습실",
+    "condition": "한 달 최대 활동일 12일 + 누적 활동 월 7 이상, 기준 충족 월 2 이상",
+    "rarity": "RARE",
+    "xp": 80,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P037",
+    "category": "월간",
+    "name": "반달의 열정",
+    "condition": "한 달 최대 활동일 15일 + 누적 활동 월 8 이상, 기준 충족 월 3 이상",
+    "rarity": "EPIC",
+    "xp": 150,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P038",
+    "category": "월간",
+    "name": "기타가 있는 일상",
+    "condition": "한 달 최대 활동일 18일 + 누적 활동 월 9 이상, 기준 충족 월 3 이상",
+    "rarity": "EPIC",
+    "xp": 150,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P039",
+    "category": "월간",
+    "name": "이십 일의 몰입",
+    "condition": "한 달 최대 활동일 20일 + 누적 활동 월 10 이상, 기준 충족 월 3 이상",
+    "rarity": "LEGENDARY",
+    "xp": 300,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P040",
+    "category": "월간",
+    "name": "한 달의 하이라이트",
+    "condition": "한 달 최대 활동일 25일 + 누적 활동 월 11 이상, 기준 충족 월 3 이상",
+    "rarity": "LEGENDARY",
+    "xp": 300,
+    "visibility": "PUBLIC",
+    "reward_icon_id": "icon-095"
+  },
+  {
+    "id": "P041",
+    "category": "장기",
+    "name": "두 달의 기록",
+    "condition": "누적 활동 월 2개월",
+    "rarity": "COMMON",
+    "xp": 20,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P042",
+    "category": "장기",
+    "name": "계절의 시작",
+    "condition": "누적 활동 월 3개월",
+    "rarity": "COMMON",
+    "xp": 20,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P043",
+    "category": "장기",
+    "name": "두 계절의 기타",
+    "condition": "누적 활동 월 6개월",
+    "rarity": "UNCOMMON",
+    "xp": 40,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P044",
+    "category": "장기",
+    "name": "사계절의 사운드",
+    "condition": "누적 활동 월 12개월",
+    "rarity": "RARE",
+    "xp": 80,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P045",
+    "category": "장기",
+    "name": "열여덟 달의 여정",
+    "condition": "누적 활동 월 18개월",
+    "rarity": "RARE",
+    "xp": 80,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P046",
+    "category": "장기",
+    "name": "2주년 플레이어",
+    "condition": "누적 활동 월 24개월",
+    "rarity": "EPIC",
+    "xp": 150,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P047",
+    "category": "장기",
+    "name": "서른 달의 선율",
+    "condition": "누적 활동 월 30개월",
+    "rarity": "EPIC",
+    "xp": 150,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P048",
+    "category": "장기",
+    "name": "3년째 기타 중",
+    "condition": "누적 활동 월 36개월",
+    "rarity": "LEGENDARY",
+    "xp": 300,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P049",
+    "category": "장기",
+    "name": "변함없는 취미",
+    "condition": "누적 활동 월 48개월",
+    "rarity": "LEGENDARY",
+    "xp": 300,
+    "visibility": "PUBLIC",
+    "reward_icon_id": null
+  },
+  {
+    "id": "P050",
+    "category": "장기",
+    "name": "살아있는 아카이브",
+    "condition": "누적 활동 월 60개월",
+    "rarity": "MYTHIC",
+    "xp": 500,
+    "visibility": "PUBLIC",
+    "reward_icon_id": "icon-093"
+  }
+]

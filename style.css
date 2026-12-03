@@ -1055,6 +1055,29 @@ input[type="date"] {
   margin-top: 22px;
 }
 
+#monthlyCompletion > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+#monthlyCompletion > summary::after {
+  content: "";
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  width: 8px;
+  height: 8px;
+  align-self: center;
+  transform: rotate(45deg);
+}
+
+#monthlyCompletion[open] > summary::after {
+  transform: rotate(225deg);
+}
+
+.monthly-member-count { display: block; font-size: 1.25rem; }
+.monthly-summary .completion-rate { margin-left: auto; }
+.video-session-check [data-member-video] { display: none; }
+
 .completion-rate,
 .progress-percent {
   color: var(--green);

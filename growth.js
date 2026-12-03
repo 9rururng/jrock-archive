@@ -3,6 +3,8 @@ window.GrowthView = (() => {
   const e = value => String(value ?? "").replace(/[&<>"']/g, c =>
     ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
   const button = (label, attrs) => '<button type="button" class="button" '+attrs+'>'+e(label)+'</button>';
+  const art=id=>/^icon-\d{3}$/.test(id)?'<img width="44" height="44" loading="lazy" alt="프로필 아이콘" src="./assets/icons/'+id+'.svg">':"";
+  const option=(v,label)=>'<option value="'+e(v)+'">'+e(label)+'</option>';
   const instruments=["피크","음반","앰프","드럼","기타","건반","헤드폰","음표","마이크","별"];
   const paths=["M4 5Q12 0 20 5Q19 14 12 21Q5 14 4 5Z","M12 3a9 9 0 1 0 .01 0M12 9a3 3 0 1 0 .01 0","M3 5h18v15H3zM6 9h12M7 13h10M7 16h10","M3 8q9-6 18 0v9q-9 6-18 0zM4 9l4 8 4-7 4 7 4-8","M4 18q-3-5 3-7l3 1 7-9 3 2-8 9q3 6-3 7z","M3 6h18v12H3zM7 6v12m4-12v12m5-12v12","M3 14v-2a9 9 0 0 1 18 0v5h-4v-6h4M3 11h4v7H3z","M9 17V6l11-3v12m-11 2c-5-4-9 3-4 4q4 1 4-4m11-2c-6-3-8 3-4 4q4 0 4-4","M8 11a5 5 0 1 1 7 1l-8 9-3-3zM9 5l7 6","M12 2l3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1z"];
   const badges=["○","◇","△","□","＋","≋","♩","✧","♭","∞"];
@@ -63,8 +65,6 @@ window.GrowthView = (() => {
     const goalMonth=nextMonth.toISOString().slice(0,7);
     const metrics={achievements:"업적",hidden:"히든",xp:"누적 경험치",icons:"아이콘",monthly_days:"월 활동일",
       monthly_practice:"월 연습",streak:"최장 연속일",annual_ontime:"연 정상월",monthly_xp:"월 신규 XP"};
-    const art=id=>/^icon-\d{3}$/.test(id)?'<img width="44" height="44" loading="lazy" alt="프로필 아이콘" src="./assets/icons/'+id+'.svg">':"";
-    const option=(v,label)=>'<option value="'+e(v)+'">'+e(label)+'</option>';
     const titleName=id=>data.titles.find(t=>t.id===id)?.name||"칭호 정보 없음";
     const progress=r=>r.visibility==="PUBLIC"&&!r.earned
       ? (Number.isInteger(r.progress)
@@ -185,6 +185,28 @@ window.GrowthView = (() => {
     draw();
   }
 
+  async function publicCatalog(root){
+    const response=await fetch("./public-achievements.json");
+    if(!response.ok)throw new Error("공개 업적을 불러오지 못했습니다.");
+    const items=await response.json();
+    if(!root.isConnected)return;
+    const catalog=items.filter(item=>item.visibility==="PUBLIC");
+    const categories=[...new Set(catalog.map(item=>item.category).filter(Boolean))];
+    root.innerHTML='<section class="panel"><h2>공개 업적 도감</h2>'+
+      '<label>업적 분류 <select data-public-category>'+option("","전체 분류")+
+      categories.map(category=>option(category,category)).join("")+'</select></label>'+
+      '<div class="growth-entries"></div></section>';
+    const entries=root.querySelector('.growth-entries');
+    const filter=root.querySelector('[data-public-category]');
+    function draw(){
+      entries.innerHTML=catalog.filter(item=>!filter.value||item.category===filter.value).map(item=>
+        '<details data-rarity="'+e(item.rarity)+'"><summary>'+e(item.name)+'</summary><p>'+e(item.condition)+'</p>'+
+        '<p>'+e(item.rarity)+' · '+Number(item.xp)+' XP</p>'+art(item.reward_icon_id)+'</details>').join("");
+    }
+    filter.onchange=draw;
+    draw();
+  }
+
   async function dashboard(root,request,today,book=false){
     let data=await request("growth");if(!root.isConnected)return;
     if(data.pending){root.textContent="첫 성장 기록 집계를 기다리고 있습니다.";return;}
@@ -243,5 +265,5 @@ window.GrowthView = (() => {
         const d=document.createElement("dialog");d.innerHTML='<h2>'+e(r.name)+'</h2><p>'+e(r.condition)+'</p><p>'+e(r.rarity)+' · '+r.xp+' XP · '+(r.date||r.progress+'/'+r.target)+((Number(r.id.slice(1))%3===0 && Number(r.id.slice(1))/3<100 && Number(r.id.slice(1))/3%10!==0)?' · 프로필 아이콘 보상':'')+'</p><button autofocus>닫기</button>';root.append(d);d.onclose=()=>d.remove();d.querySelector("button").onclick=()=>d.close();d.showModal();}
     };draw();
   }
-  return {calendar,dashboard,mountMyRank};
+  return {calendar,dashboard,mountMyRank,publicCatalog};
 })();
