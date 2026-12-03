@@ -3531,7 +3531,7 @@ input[type="date"] {
     z-index: 100;
 
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
 
     min-height: var(--mobile-nav-height);
 
@@ -3971,3 +3971,149 @@ input[type="date"] {
    END OF STYLE.CSS
    직일동 J-rock 소모임
 ================================================== */
+
+/* 페이지 전환 중 콘텐츠 영역 확보 */
+.page-skeleton {
+  height: 9rem;
+  margin: 1rem 0;
+  border-radius: 0.75rem;
+  background: repeating-linear-gradient(to bottom, #171717 0 2.5rem, transparent 2.5rem 3.25rem);
+}
+
+.growth-calendar { display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center;margin:1rem 0 }
+.growth-calendar button {min-width:0;padding:.4rem 0;background:#1a1a1a;color:inherit;border:1px solid transparent;border-radius:4px}
+.growth-calendar small {display:block;font-size:clamp(9px,2.2vw,12px)}
+.growth-calendar [aria-current=date] {border-color:#7868ff}
+.growth-calendar [aria-pressed=true] {background:#493d88}
+.growth-entries {display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.5rem;margin:1rem 0}
+#growthProfile label {display:block;margin:.5rem 0}
+#growthProfile input {width:4rem}
+#growthProfile[data-border="앰버"] {border:2px solid #e7a66b}
+#growthProfile[data-border="바이올렛"] {border:2px solid #7868ff}
+#growthProfile[data-border="실버"] {border:2px solid silver}
+#growthBook dialog {max-width:90vw;margin:auto;background:#121212;color:#fff;padding:1.5rem}
+
+.growth-icon-grid {
+  display:grid;
+  grid-template-columns:repeat(8,minmax(0,1fr));
+  gap:.4rem;
+}
+.growth-icon-grid > span {
+  display:grid;
+  place-items:center;
+  min-height:48px;
+  border:1px solid #292929;
+  border-radius:6px;
+}
+@media (max-width: 600px) {
+  .growth-icon-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+}
+
+.growth-progress {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin-top: .45rem;
+  font-variant-numeric: tabular-nums;
+}
+.growth-progress progress {
+  flex: 1;
+  min-width: 0;
+  accent-color: #7868ff;
+}
+.growth-podium:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  align-items: end;
+  gap: clamp(.3rem,2vw,1rem);
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0;
+}
+.podium-place {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: .35rem;
+  padding: .65rem .3rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+  border: 1px solid #302c48;
+  border-radius: .65rem;
+  background: #1a1a1a;
+  min-height: 5rem;
+}
+.podium-place[data-slot="1"] { grid-column: 2; grid-row: 1; }
+.podium-place[data-slot="2"] { grid-column: 1; grid-row: 1; }
+.podium-place[data-slot="3"] { grid-column: 3; grid-row: 1; }
+.podium-place[data-rank="1"] { min-height: 7rem; border-color: #7868ff; }
+.podium-place[data-rank="2"] { min-height: 6rem; }
+.podium-rank { color: #bdb3ff; font-weight: 700; }
+[data-rank-list] { list-style: none; padding: 0; }
+
+.growth-achievement-summary {
+  display: grid;
+  gap: 1rem;
+}
+.growth-achievement-summary time {
+  white-space: nowrap;
+  color: #aaa;
+}
+.growth-achievement-summary strong {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 768px) {
+  .growth-achievement-summary {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+}
+
+.my-rank-summary {
+  margin-block: .75rem;
+  padding: .75rem 1rem;
+  border-inline-start: 2px solid #7868ff;
+  background: #1a1a1a;
+}
+.my-rank-summary p { margin: .25rem 0; }
+
+.growth-calendar .growth-day-dots {display:flex;justify-content:center;align-items:center;gap:4px;min-height:12px}
+.growth-day-dots i {width:5px;height:5px;border-radius:50%;display:block}
+.growth-day-dots .assignment-dot {background:#7868FF}
+.growth-day-dots .practice-dot {background:#fff}
+
+/* Growth navigation and compact profile */
+.growth-tabs {display:flex;gap:.5rem;flex-wrap:wrap;margin:1rem 0}
+.growth-tabs [aria-pressed=true] {border-color:#7868ff;background:#302750;color:#fff}
+[data-growth-panel][hidden] {display:none!important}
+.growth-xp {width:100%;accent-color:#7868ff}
+.growth-profile h2 img {vertical-align:middle;border:2px solid var(--frame-color,#626262);border-radius:50%;padding:3px}
+.growth-profile[data-frame=frame-10] {--frame-color:#50E35B}
+.growth-profile[data-frame=frame-20] {--frame-color:#397BFF}
+.growth-profile[data-frame=frame-30] {--frame-color:#7868FF}
+.growth-profile[data-frame=frame-50] {--frame-color:#A78BFA}
+.growth-profile[data-frame=frame-75] {--frame-color:#E7B85B}
+.growth-profile[data-frame=frame-100] {--frame-color:#F472B6}
+.growth-entries details {border:1px solid #303030;border-radius:6px;padding:.65rem;overflow-wrap:anywhere}
+.growth-entries [data-rarity=UNCOMMON] {border-color:#426a48}
+.growth-entries [data-rarity=RARE] {border-color:#395f99}
+.growth-entries [data-rarity=EPIC] {border-color:#7868ff}
+.growth-entries [data-rarity=LEGENDARY] {border-color:#a88b48}
+.growth-entries [data-rarity=MYTHIC] {border-color:#a95787}
+
+/* MY PAGE: 과제/연습과 달력/성장 영역 */
+.my-overview {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:20px;align-items:start}
+.my-overview-left,.my-overview-right {min-width:0;display:grid;gap:16px}
+.my-overview .mypage-grid {grid-template-columns:minmax(0,1fr)}
+.equip-icon-grid {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;margin:12px 0}
+.equip-icon-grid button {min-width:0;aspect-ratio:1;display:grid;place-items:center;background:#1a1a1a;border:1px solid #444;border-radius:8px;color:#999;padding:4px}
+.equip-icon-grid button img {max-width:100%;height:auto}
+.equip-icon-grid button[aria-pressed=true] {border:2px solid #7868ff}
+.equip-icon-grid button:disabled {opacity:.45}
+.podium-place[data-rank="1"] {border-color:#E7B85B}
+.podium-place[data-rank="2"] {border-color:#C0C0C0}
+.podium-place[data-rank="3"] {border-color:#B78A60}
+.podium-place[data-rank="1"] .podium-rank {color:#E7B85B}
+.podium-place[data-rank="2"] .podium-rank {color:#C0C0C0}
+.podium-place[data-rank="3"] .podium-rank {color:#B78A60}
+.podium-place[data-mine=true], [data-rank-list] [data-mine=true] {background:#29223d}
+@media(max-width:767px){.my-overview {grid-template-columns:minmax(0,1fr)}.equip-icon-grid {grid-template-columns:repeat(4,minmax(0,1fr))}}

@@ -18,6 +18,7 @@
   const modalContent = $("modalContent");
 
   const S = {
+    readOnly: sessionStorage.getItem("jrock_read_only") === "1",
     memberToken: sessionStorage.getItem("jrock_token") || "",
     adminToken: sessionStorage.getItem("jrock_admin_token") || "",
     nickname: sessionStorage.getItem("jrock_nickname") || "",
@@ -317,6 +318,7 @@
       "로그인 세션이 만료되었습니다.",
       "세션이 만료되었습니다.",
       "다시 로그인해주세요.",
+      "다시 로그인해 주세요.",
       "잘못된 인증 정보입니다."
     ].includes(str(message).trim());
   }
@@ -342,6 +344,7 @@
       throw new Error("로그인이 필요합니다.");
     }
 
+    const signal = mode === "read" ? globalThis.AbortSignal?.timeout?.(45000) : undefined;
     let response;
 
     if (useGet) {
@@ -355,12 +358,14 @@
       });
 
       response = await fetch(url.href, {
+        signal,
         method: "GET",
         cache: "no-store",
         credentials: "omit"
       });
     } else {
       response = await fetch(API_URL, {
+        signal,
         method: "POST",
         headers: {
           "Content-Type": "text/plain;charset=UTF-8"
@@ -449,6 +454,8 @@
     const profile = result.member || result;
 
     S.memberToken = str(result.token);
+    S.readOnly = result.read_only === true;
+    sessionStorage.setItem("jrock_read_only", S.readOnly ? "1" : "0");
     S.nickname = str(profile.nickname);
     S.memberId = str(profile.member_id);
 
@@ -461,6 +468,8 @@
 
   function clearMemberSession() {
     S.memberToken = "";
+    S.readOnly = false;
+    sessionStorage.removeItem("jrock_read_only");
     S.nickname = "";
     S.memberId = "";
 
@@ -822,6 +831,7 @@
   ================================================ */
 
   const STATUS = {
+    SUBMITTED: ["check", "제출 확인 · 정상/지각 미상", "#bcbcbc"],
     ON_TIME: ["check", "정상 완료", "#50E35B"],
     LATE: ["check", "지각 완료", "#E7A66B"],
     INCOMPLETE: ["x", "미완료", "#626262"],
@@ -984,7 +994,7 @@
         <span class="video-date">${esc(dateLabel(video.created_at))}</span>
         <div class="video-meta">
           ${visibilityIcon(video.visibility)}
-          ${likeButton("video", video)}
+          ${S.readOnly ? "" : likeButton("video", video)}
         </div>
       </div>
     </article>`;
@@ -1008,7 +1018,7 @@
       m.completion_status ||
       (
         m.activity_status === "PAUSED"
-          ? "PAUSED" : m.status
+          ? "PAUSED" : m.status || (m.completed === true ? "SUBMITTED" : "")
       ) || "UNKNOWN";
   }
 
@@ -1159,11 +1169,9 @@
   }
 
   async function videoPage(version) {
-    const result = await read("members");
-
-    if (version !== S.pageVersion) return;
-
-    S.members = list(result, "members");
+    const members = read("members");
+    const initialVideos = read("videos", {paged:1})
+      .then(data => ({data}), error => ({error}));
 
     app.innerHTML = heading(
       "VIDEO", "소모임의 과제 및 연습 영상 아카이브"
@@ -1188,12 +1196,6 @@
 
         <select id="filterMember" aria-label="회원">
           <option value="">전체 회원</option>
-          ${S.members.map(m => `
-            <option value="${esc(m.member_id)}">
-              ${esc(m.nickname)}
-              ${m.activity_status === "WITHDRAWN" ? " (탈퇴)" : ""}
-            </option>
-          `).join("")}
         </select>
       </div>
 
@@ -1201,10 +1203,21 @@
       <div id="videoResults">${loading()}</div>
     `;
 
-    await filterVideos();
+    members.then(result => {
+      if (version !== S.pageVersion) return;
+      S.members = list(result,"members");
+      $("filterMember").insertAdjacentHTML("beforeend",S.members.map(m =>
+        `<option value="${esc(m.member_id)}">${esc(m.nickname)}${m.activity_status === "WITHDRAWN" ? " (탈퇴)" : ""}</option>`
+      ).join(""));
+    }).catch(error => {
+      if (version === S.pageVersion) toast("회원 필터: " + error.message,"error");
+    });
+    const filterVersion = S.filterVersion;
+    const firstPage = await initialVideos;
+    if (version === S.pageVersion && filterVersion === S.filterVersion) await filterVideos(firstPage);
   }
 
-  async function filterVideos() {
+  async function filterVideos(initialVideos) {
     const target = $("videoResults");
     if (!target) return;
 
@@ -1214,25 +1227,49 @@
     target.innerHTML = loading();
 
     try {
-      const result = await read("videos", {
+      if (initialVideos?.error) throw initialVideos.error;
+      const filters = {
+        paged:1,
         type: $("filterType")?.value || "",
         year: $("filterYear")?.value || "",
         month: $("filterMonth")?.value || "",
         member_id: $("filterMember")?.value || ""
-      });
-
-      if (
-        version !== S.filterVersion ||
-        pageVersion !== S.pageVersion
-      ) return;
+      };
+      const result = initialVideos ? initialVideos.data : await read("videos", filters);
+      const current = () => version === S.filterVersion && pageVersion === S.pageVersion;
+      if (!current()) return;
 
       const videos = list(result, "videos");
-
+      const pageSize = 12;
       S.videos.clear();
-      rememberVideos(videos);
-
-      $("videoCount").textContent = `${videos.length} VIDEOS`;
-      target.innerHTML = videoGrid(videos);
+      rememberVideos(videos.slice(0,pageSize));
+      $("videoCount").textContent = `${result?.total ?? videos.length} VIDEOS`;
+      target.innerHTML = videoGrid(videos.slice(0,pageSize));
+      let shown = pageSize;
+      let cursor = result?.next_cursor;
+      if (cursor || shown < videos.length) {
+        const more = document.createElement("button");
+        more.className = "button";
+        more.textContent = "영상 더 보기";
+        more.onclick = async () => {
+          more.disabled = true;
+          try {
+            const page = cursor ? await read("videos", {...filters,cursor}) : null;
+            if (!current()) return;
+            const items = page ? list(page,"videos") : videos.slice(shown,shown+pageSize);
+            cursor = page?.next_cursor;
+            shown += items.length;
+            const newItems = items.filter(video => !S.videos.has(str(video.video_id)));
+            rememberVideos(newItems);
+            target.querySelector(".video-grid").insertAdjacentHTML("beforeend",
+              newItems.map(v=>videoCard(v,false)).join(""));
+            if (!cursor && (page || shown >= videos.length)) more.remove();
+          } catch (error) {
+            if (current()) toast(error.message,"error");
+          } finally { more.disabled = false; }
+        };
+        target.append(more);
+      }
     } catch (error) {
       if (
         version === S.filterVersion &&
@@ -1278,7 +1315,7 @@
       const explicit = months.some(m => m?.month != null);
 
       return explicit
-        ? months.find(m => num(m.month) === month) || {}
+        ? months.find(m => num(m?.month) === month) || {}
         : months[month - 1] || {};
     }
 
@@ -1289,18 +1326,24 @@
     return item.display_status ||
       item.submission_status ||
       item.status ||
-      "UNKNOWN";
+      (item.completed === true ? "SUBMITTED" : "UNKNOWN");
   }
 
   function yearlyRate(data) {
-    const eligible = num(data.eligible_months);
-    const completed = num(data.completed_months);
+    const eligible = data.eligible_months;
+    const completed = data.completed_months;
+    if (validCounts(data)) {
+      return eligible ? (completed / eligible * 100).toFixed(1) + "%" : "대상 없음";
+    }
+    const rate = data.completion_rate ?? data.rate;
+    return Number.isFinite(rate) && rate >= 0 && rate <= 100
+      ? rate.toFixed(1) + "%" : "산출 불가";
+  }
 
-    return clamp(
-      eligible
-        ? completed / eligible * 100
-        : data.completion_rate ?? data.rate ?? 0
-    );
+  function validCounts(data) {
+    return Number.isInteger(data.eligible_months) && data.eligible_months >= 0 &&
+      Number.isInteger(data.completed_months) && data.completed_months >= 0 &&
+      data.completed_months <= data.eligible_months;
   }
 
   function yearlyTotals(members) {
@@ -1358,7 +1401,7 @@
 
               <td class="yearly-rate"
                 style="color:#50E35B">
-                ${yearlyRate(m).toFixed(1)}%
+                ${yearlyRate(m)}
               </td>
             </tr>
           `).join("")}
@@ -1372,12 +1415,14 @@
 
     if (version !== S.pageVersion) return;
 
-    const members = list(data, "members");
+    const members = Array.isArray(data) ? data : data?.members;
+    if (!Array.isArray(members) || members.some(m => !m || typeof m !== "object" || Array.isArray(m))) {
+      throw new Error("연간 통계 응답의 회원 목록을 확인할 수 없습니다.");
+    }
     const totals = yearlyTotals(members);
-
-    const rate = totals.eligible
-      ? clamp(totals.completed / totals.eligible * 100)
-      : 0;
+    const rate = members.every(validCounts)
+      ? yearlyRate({ completed_months: totals.completed, eligible_months: totals.eligible })
+      : "산출 불가";
 
     app.innerHTML = heading(
       "YEARLY", "회원별 연간 과제 완료 기록",
@@ -1392,7 +1437,7 @@
       ${stat("회원", members.length)}
       ${stat("탈퇴 회원", totals.former)}
       ${stat("완료", totals.completed, "green")}
-      ${stat("완료율", `${rate.toFixed(1)}%`, "green")}
+      ${stat("완료율", rate, "green")}
     </div>` +
 
     (members.length
@@ -1447,7 +1492,7 @@
         </div>` +
 
         `<div class="stats-grid">
-          ${stat("완료율", `${yearlyRate(data).toFixed(1)}%`, "green")}
+          ${stat("완료율", yearlyRate(data), "green")}
           ${stat("완료 월", num(data.completed_months))}
         </div>` +
 
@@ -1510,6 +1555,13 @@
 
     const profile = data.member || data;
     const activity = data.activity_status || profile.activity_status;
+    if (activity === "WITHDRAWN" && !S.readOnly) {
+      S.readOnly = true;
+      sessionStorage.setItem("jrock_read_only", "1");
+      updateNavigation();
+      renderHeader();
+    }
+    const canReadRank = !S.readOnly && ["ACTIVE", "PAUSED"].includes(activity);
 
     const periods = Array.isArray(data.assignment_periods)
       ? data.assignment_periods
@@ -1550,14 +1602,16 @@
           ${activityBadge(activity)}
         </div>
 
-        <div class="button-group">
+        <div class="button-group" ${S.readOnly ? 'hidden' : ''}>
           ${button("PIN 변경", "changePin", "", "button-small")}
           ${button("활동 관리", "activity", "", "button-small")}
         </div>
       </div>
 
+      ${canReadRank ? '<section class="panel my-rank-summary"><h2>내 순위 · 누적 경험치</h2><div data-my-rank></div></section>' : ""}
+      <div class="my-overview">
+      <div class="my-overview-left">
       ${scheduleHtml(data.scheduled_changes)}
-
       <div class="mypage-grid">
         <section class="challenge-card">
           <span class="eyebrow">MONTHLY CHALLENGE</span>
@@ -1586,10 +1640,11 @@
           <p class="muted small" style="margin:12px 0">
             연습 과정과 자유곡 영상을 기록하세요.
           </p>
-          ${button("연습 영상 등록", "practiceForm", "", "button-primary")}
+          ${S.readOnly ? "" : button("연습 영상 등록", "practiceForm", "", "button-primary")}
         </section>
       </div>
 
+      </div><div class="my-overview-right"><section id="growthCalendar" class="panel"></section><div id="growthProfile"></div></div></div>
       <div style="margin-top:28px">
         ${section("YEARLY RECORD",
           memberYearHtml(data.yearly || data),
@@ -1599,13 +1654,19 @@
         )}
 
         ${section("MY ASSIGNMENTS",
-          videoGrid(videos.filter(v => videoType(v) === "assignment"), true)
+          videoGrid(videos.filter(v => videoType(v) === "assignment"), !S.readOnly)
         )}
 
         ${section("MY PRACTICE",
-          videoGrid(videos.filter(v => videoType(v) === "practice"), true)
+          videoGrid(videos.filter(v => videoType(v) === "practice"), !S.readOnly)
         )}
       </div>`;
+    GrowthView.calendar($("growthCalendar"), videos, today());
+    if (canReadRank) GrowthView.mountMyRank(app.querySelector("[data-my-rank]"), read);
+    const growthRoot = $("growthProfile");
+    GrowthView.dashboard(growthRoot, member, today()).catch(error => {
+      if (growthRoot.isConnected) growthRoot.textContent = error.message;
+    });
   }
 
   function periodField() {
@@ -1835,10 +1896,10 @@
           : ""}
 
         <div class="video-detail-actions">
-          ${likeButton("video", video)}
+          ${S.readOnly ? "" : likeButton("video", video)}
         </div>
 
-        <section class="comments-section" id="commentsSection">
+        ${S.readOnly ? "" : `<section class="comments-section" id="commentsSection">
           ${S.memberToken
             ? loading("댓글을 불러오는 중입니다.")
             : `<h3 class="comments-title">COMMENTS</h3>
@@ -1846,10 +1907,10 @@
                   <p>댓글은 로그인 회원만 열람할 수 있습니다.</p>
                   ${button("로그인", "login", "", "button-small")}
                 </div>`}
-        </section>
+        </section>`}
       </div>`;
 
-      if (S.memberToken) await loadComments(focusComment);
+      if (S.memberToken && !S.readOnly) await loadComments(focusComment);
 
     } catch (error) {
       modalError(error, version);
@@ -2452,6 +2513,7 @@
     VIDEO_COMMENT: "내 영상에 댓글을 남겼습니다.",
     COMMENT_REPLY: "내 댓글에 답글을 남겼습니다.",
     VIDEO_LIKE: "내 영상에 좋아요를 눌렀습니다.",
+    GROWTH: "나의 업적과 활동 기록을 확인하세요.",
     COMMENT_LIKE: "내 댓글에 좋아요를 눌렀습니다.",
     MENTION: "나를 멘션했습니다."
   };
@@ -2468,7 +2530,7 @@
   }
 
   async function pollNotifications() {
-    if (!S.memberToken || S.polling || document.hidden) return;
+    if (!S.memberToken || S.readOnly || S.polling || document.hidden) return;
 
     S.polling = true;
 
@@ -2497,7 +2559,7 @@
 
     return `<button type="button"
       class="notification-item ${isRead ? "" : "unread"}"
-      data-action="openNotification"
+      data-action="openNotification" data-kind="${esc(type)}"
       ${idAttr(item.notification_id)}
       data-video="${esc(item.video_id)}"
       data-comment="${esc(item.comment_id)}">
@@ -2508,7 +2570,7 @@
 
       <span class="notification-content">
         <span class="notification-message">
-          <strong>${esc(item.actor_nickname || "회원")}</strong>님이
+          ${type === "GROWTH" ? "새 성장 기록 ·" : "<strong>"+esc(item.actor_nickname || "회원")+"</strong>님이"}
           ${esc(NOTIFICATION_LABELS[type] || "새로운 활동을 남겼습니다.")}
         </span>
 
@@ -2589,6 +2651,7 @@
 
     if (version !== S.modalVersion) return;
 
+    if(el.dataset.kind==="GROWTH"){closeModal();navigate("achievements");return;}
     await openVideo(
       el.dataset.video,
       el.dataset.comment || ""
@@ -2636,7 +2699,8 @@
         ["members","회원 관리"],
         ["videos","영상 관리"],
         ["comments","댓글 관리"],
-        ["audit","작업 이력"]
+        ["audit","작업 이력"],
+        ["growth","성장 집계 검사"]
       ].map(([key,label]) =>
         button(label, "adminTab",
           `data-tab="${key}"`,
@@ -2698,6 +2762,16 @@
 
         await loadAdminComments("", 0);
 
+      } else if (tab === "growth") {
+        const preview=await admin("adminGrowthPreview");
+        if(!valid())return;
+        if(!Array.isArray(preview?.missing_tables)||!Array.isArray(preview?.members))
+          throw new Error("성장 데이터 사전 검사 API 버전을 확인해 주세요.");
+        target.innerHTML='<h2>성장 데이터 사전 검사</h2><p>기준일 '+esc(preview.cutoff)+'</p>'+
+          (preview.missing_tables.length?'<p>초기화 대기 시트 · '+esc(preview.missing_tables.join(", "))+'</p>':"")+
+          (preview.members.length?preview.members.map(m=>'<p>'+esc(m.nickname)+' · '+
+            (m.issue?esc(m.issue):'유효 영상 '+num(m.videos)+'건')+' · '+num(m.xp)+' XP · 대기 '+num(m.pending)+
+            '건 · 실패 '+num(m.failed)+'건</p>').join(''):empty("검사할 회원이 없습니다."));
       } else if (tab === "audit") {
         target.innerHTML = `<div id="auditResults">${loading()}</div>`;
         await loadAudit(0);
@@ -2747,7 +2821,8 @@
                   ${button("닉네임 수정", "adminRenameMember", attr)}
 
                   ${withdrawn
-                    ? button("재가입", "adminRejoinMember", attr)
+                    ? button("재가입", "adminRejoinMember", attr) + button("열람용 PIN 재설정", "adminResetPin", attr) +
+                      (account === "PENDING_WITHDRAWN" ? button("초대코드", "adminIssueInvite", attr) : "")
                     : `
                       ${button("PIN 초기화", "adminResetPin", attr)}
                       ${account === "PENDING"
@@ -3574,12 +3649,13 @@
   function currentPage() {
     const value = location.hash.slice(1);
 
-    return ["home", "mypage", "video", "yearly", "admin"]
+    return ["home", "mypage", "video", "yearly", "achievements", "admin"]
       .includes(value) ? value : "home";
   }
 
   function updateNavigation() {
     document.querySelectorAll("[data-page]").forEach(el => {
+      el.hidden = S.readOnly && !["mypage","achievements"].includes(el.dataset.page);
       const active = el.dataset.page === S.page;
 
       el.classList.toggle("active", active);
@@ -3601,12 +3677,17 @@
     S.ownVideos.clear();
 
     S.page = currentPage();
+    if (S.readOnly && !["mypage","achievements","admin"].includes(S.page)) {
+      navigate("mypage");
+      return;
+    }
 
     updateNavigation();
     renderHeader();
 
     app.setAttribute("aria-busy", "true");
-    app.innerHTML = loading();
+    app.innerHTML = loading(S.page.toUpperCase() + " 불러오는 중") +
+      '<div class="page-skeleton" aria-hidden="true"></div>';
 
     document.title = `${SITE_NAME} · ${S.page.toUpperCase()}`;
 
@@ -3620,6 +3701,10 @@
           break;
         case "video":
           await videoPage(version);
+          break;
+        case "achievements":
+          app.innerHTML = heading("업적") + (S.memberToken ? '<div id="growthBook"></div>' : button("로그인", "login"));
+          if (S.memberToken) await GrowthView.dashboard($("growthBook"), member, today(), true);
           break;
         case "yearly":
           await yearlyPage(version);
@@ -3824,7 +3909,7 @@
       closeModal();
       app.innerHTML = loading("접근 권한을 확인하는 중입니다.");
 
-      if (S.memberToken) {
+      if (S.memberToken && !S.readOnly) {
         await member("myActivity");
       }
 
