@@ -339,6 +339,7 @@
   const videoDataReads = ["home","videos","yearly","member","myPage","growth","video"];
   const mutationReads = {
     growthSave:["growth","publicProfiles"],
+    syncOwnPracticeMetadata:[],
     setVideoLike:["video","member","growth"],
     setCommentLike:["getComments","comments","growth"],
     addComment:["getComments","comments","growth"],
@@ -3692,11 +3693,15 @@
   ================================================ */
 
   async function submitForm(element) {
-    if (S.writing || S.revalidating) return;
-
     const action = element.dataset.form;
-    const data = Object.fromEntries(new FormData(element).entries());
     const errorTarget = element.querySelector("[data-form-error]");
+    if (S.writing || S.revalidating) {
+      if (action === "addPractice" && errorTarget) {
+        errorTarget.textContent = S.writing ? "저장 요청을 처리하고 있습니다." : "로그인 상태를 확인하고 있습니다. 잠시 후 다시 눌러주세요.";
+      }
+      return;
+    }
+    const data = Object.fromEntries(new FormData(element).entries());
 
     if (errorTarget) errorTarget.textContent = "";
 
@@ -3813,9 +3818,24 @@
           if (pageVersion === S.pageVersion) await render();
           return;
 
+        case "addPractice": {
+          toast("연습 영상을 저장 중입니다.");
+          const result = await member(action, {...data,defer_metadata:true});
+          if (version === S.modalVersion) closeModal();
+          toast(result?.refresh_pending ? "저장되었습니다. 목록 반영에는 시간이 걸릴 수 있습니다." : "저장되었습니다.", "success");
+
+          if (pageVersion === S.pageVersion) {
+            const refresh = S.page === "mypage" ? S.refreshMyPage : render;
+            void refresh?.(action).catch(() => toast("저장되었습니다. 목록을 갱신하지 못했습니다.", "error"));
+          }
+          if (result?.metadata_deferred && result.video_id && authVersion === S.authVersion) {
+            void member("syncOwnPracticeMetadata",{video_id:result.video_id}).catch(()=>{});
+          }
+          return;
+        }
+
         case "saveChallenge":
         case "addAssignment":
-        case "addPractice":
         case "updateVideo":
         case "myPause": {
           const result = await member(action, data);
@@ -4288,6 +4308,10 @@
     const authForm = modalContent.querySelector("form[data-form]")?.dataset.form;
     const hidePrivateDialog = visibleDialog && !["login","register","changePin","adminLogin"].includes(authForm);
 
+    if (visibleDialog && authForm === "addPractice") {
+      toast("로그인 상태를 확인 중입니다. 확인 후 이어서 등록할 수 있습니다.");
+    }
+
     app.inert = hidePrivatePage;
     if (hidePrivateDialog) modalContent.inert = true;
     app.classList.add("video-session-check");
@@ -4360,6 +4384,12 @@
     event.preventDefault();
     submitForm(element);
   });
+
+  document.addEventListener("invalid", event => {
+    const input = event.target;
+    const error = input.form?.matches('[data-form="addPractice"]') && input.form.querySelector("[data-form-error]");
+    if (error) error.textContent = input.validationMessage;
+  },true);
 
   document.addEventListener("change", event => {
     const el = event.target;
