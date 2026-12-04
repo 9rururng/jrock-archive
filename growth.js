@@ -85,21 +85,22 @@ window.GrowthView = (() => {
       if(args.kind){data.profile[args.kind]=args.id||"";showProfile();}
       status("저장 중…");if(saving)return;
       saving=true;
-      let latest=null,failed=false,equipped=false;
+      let latest=null,failed=false,publicProfile=null,equipped=false;
       try{
         while(queue.size&&root.isConnected){
           const [k,payload]=queue.entries().next().value;queue.delete(k);
           try{
             const result=await request("growthSave",{...payload,summary:true});
             if(!result?.v2||!result.profile)throw new Error("저장 응답을 확인할 수 없습니다.");
-            confirmed={...result.profile};latest=result;equipped=equipped||Boolean(payload.kind);
+            confirmed={...result.profile};latest=result;
+            if(payload.kind){equipped=true;publicProfile=result.public_profile||publicProfile;}
             Object.assign(data,{xp:result.xp,level:result.level,level_xp:result.level_xp,level_cost:result.level_cost});
           }catch(error){failed=true;status("저장 실패: "+error.message);}
           applyPending();
         }
       }finally{
         saving=false;queue.clear();applyPending();
-        if(latest){window.dispatchEvent(new CustomEvent("jrock-growth-saved",{detail:{...latest,profile_changed:equipped}}));}
+        if(latest){window.dispatchEvent(new CustomEvent("jrock-growth-saved",{detail:{...latest,public_profile:publicProfile,profile_changed:equipped}}));}
         if(!failed)status("저장했습니다.");
       }
     }

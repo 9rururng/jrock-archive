@@ -587,6 +587,7 @@
   ================================================ */
 
   function clearPrivateData() {
+    ownProfileIcon="";
     invalidateReads();
     homeBlocks={};homeRenderedVersion=-1;
     pageState.clear(); renderedPage=""; revisions=null;revisionTracking=false;revisionTask=null;lastRevisionCheck=0;lastRevisionSuccess=0;revisionAgain=false;deferredRevisionRefresh.clear();
@@ -676,7 +677,7 @@
   }
 
   let profileById = new Map(), profileByName = new Map(), profileUntil = 0, profileTask = null, profileEpoch = 0;
-  let profileScheduled = false;
+  let profileScheduled = false, ownProfileIcon = "";
   const validIcon = id => /^icon-\d{3}$/.test(str(id)) ? str(id) : "icon-000";
   const validFrame = id => /^frame-(1|10|20|30|50|75|100)$/.test(str(id)) ? str(id) : "frame-1";
   const validBorder=value=>["silver","red","blue","green","purple"].includes(value)?value:"silver";
@@ -684,25 +685,30 @@
     const frame=validFrame(profile?.frame),border=validBorder(profile?.border);
     return `<span class="member-avatar-shell" data-frame="${frame}" data-border="${border}"><img class="member-avatar" width="32" height="32" loading="lazy" decoding="async" alt="" data-frame="${frame}" data-border="${border}" src="./assets/icons/${validIcon(profile?.icon)}.svg"></span>`;
   }
-  function profileInner(profile, nickname) {
+  function profileInner(profile, nickname, ownIcon) {
     const name = str(nickname || profile?.nickname || "회원");
     const title = str(profile?.title_name || "");
-    return `${profileAvatar(profile)}<span class="member-profile-text">${title?`<span class="member-profile-title">${esc(title)}</span>`:""}<span class="member-profile-name">${esc(name)}</span></span>`;
+    return `${profileAvatar(ownIcon?{...profile,icon:ownIcon}:profile)}<span class="member-profile-text">${title?`<span class="member-profile-title">${esc(title)}</span>`:""}<span class="member-profile-name">${esc(name)}</span></span>`;
   }
   function profileLookup(id,nickname) { return id ? profileById.get(str(id)) : profileByName.get(str(nickname)); }
+  function privateAvatarId(id,profile){
+    return S.memberId&&str(id||profile?.member_id)===S.memberId?ownProfileIcon:"";
+  }
   function memberProfile(id,nickname,size="sm") {
-    return `<span class="member-profile member-profile-${size}" data-member-profile data-profile-id="${esc(id)}" data-profile-name="${esc(nickname || "회원")}">${profileInner(profileLookup(id,nickname),nickname)}</span>`;
+    const profile=profileLookup(id,nickname);
+    return `<span class="member-profile member-profile-${size}" data-member-profile data-profile-id="${esc(id)}" data-profile-name="${esc(nickname || "회원")}">${profileInner(profile,nickname,privateAvatarId(id,profile))}</span>`;
   }
   const hydratedProfiles = new WeakMap();
   function hydrateProfiles() {
     document.querySelectorAll("[data-member-profile]").forEach(node=>{
       const id=node.dataset.profileId, name=node.dataset.profileName;
       const profile = profileLookup(id,name);
+      const ownIcon=privateAvatarId(id,profile);
       const previous = hydratedProfiles.get(node);
-      if (previous && previous.profile === profile && previous.name === name) return;
-      const html = profileInner(profile,name);
+      if (previous && previous.profile === profile && previous.name === name && previous.ownIcon===ownIcon) return;
+      const html = profileInner(profile,name,ownIcon);
       if (html !== previous?.html && html !== node.innerHTML) node.innerHTML = html;
-      hydratedProfiles.set(node,{profile,name,html});
+      hydratedProfiles.set(node,{profile,name,html,ownIcon});
     });
   }
   function refreshPublicProfiles(force=false) {
@@ -724,8 +730,9 @@
     const run=()=>{profileScheduled=false;if(!document.hidden && document.querySelector("[data-member-profile]"))void refreshPublicProfiles();};
     if(typeof requestIdleCallback==="function")requestIdleCallback(run,{timeout:1000});else setTimeout(run,60);
   }
-  function acceptPublicProfile(row){
+  function acceptPublicProfile(row, privateIcon){
     if(!row||str(row.member_id)!==S.memberId)return false;
+    if(privateIcon)ownProfileIcon=validIcon(privateIcon);
     const v={member_id:str(row.member_id),nickname:str(row.nickname),icon:validIcon(row.icon),frame:validFrame(row.frame),border:validBorder(row.border),title_name:str(row.title_name)};
     invalidateProfileRead();
     invalidateReads(["publicProfiles"]);
@@ -4600,7 +4607,7 @@
       }).observe(document.body,{childList:true,subtree:true});
     }
     scheduleProfiles();
-    window.addEventListener("jrock-growth-saved",event=>{if(event.detail?.profile_changed&&!acceptPublicProfile(event.detail.public_profile))void refreshPublicProfiles(true);});
+    window.addEventListener("jrock-growth-saved",event=>{if(event.detail?.profile_changed&&!acceptPublicProfile(event.detail.public_profile,event.detail.profile?.icon))void refreshPublicProfiles(true);});
   }
 
   initialize();
