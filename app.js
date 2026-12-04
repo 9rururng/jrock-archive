@@ -1279,6 +1279,7 @@
       }
       drawHome(data, version);
       homeSnapshot = data;
+      seedVideoPageFromHome(data);
     } catch (error) {
       if (request === homeRequest && version === S.pageVersion && homeRenderedVersion !== version) throw error;
     }
@@ -1538,22 +1539,36 @@
     return request;
   }
 
+  function seedVideoPageFromHome(data) {
+    const {video_paging:paging,recent_videos:videos}=data;
+    if(!Array.isArray(videos)||!Number.isInteger(paging?.total)||paging.total<videos.length||
+      typeof paging.next_cursor!=="string"||videos.length!==Math.min(12,paging.total)||
+      Boolean(paging.next_cursor)!==(paging.total>12))return;
+    const key=videoIndexKey("videos",{paged:1,compact:1});
+    if(useCachedRead(videoIndexCache.get(key),"videos"))return;
+    videoListingCache.delete(key);
+    videoIndexCache.set(key,{request:Promise.resolve({videos,...paging}),ready:true,until:Date.now()+FIVE_MINUTES});
+  }
+
   function videoIndexReady(filters) {
     const entry=videoIndexCache.get(videoIndexKey("videos",filters));
     return entry?.ready && useCachedRead(entry,"videos");
   }
 
-  function prefetchVideoFromHome(version) {
+  function afterPrimaryPaint(run) {
     const connection=navigator.connection;
     if(connection?.saveData||["slow-2g","2g"].includes(connection?.effectiveType))return;
-    setTimeout(()=>{
-      const run=()=>{
-        if(version!==S.pageVersion||S.page!=="home"||document.hidden||dialog.open||S.writing)return;
-        void readVideoIndex("videos",videoFilters).catch(()=>{});
-      };
-      if(typeof requestIdleCallback==="function")requestIdleCallback(run);
-      else run();
-    },600);
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(typeof requestIdleCallback==="function")requestIdleCallback(run,{timeout:300});
+      else setTimeout(run,50);
+    }));
+  }
+
+  function prefetchVideoFromHome(version) {
+    afterPrimaryPaint(()=>{
+      if(version!==S.pageVersion||S.page!=="home"||document.hidden||dialog.open||S.writing)return;
+      void readVideoIndex("videos",videoFilters).catch(()=>{});
+    });
   }
 
   async function videoPage(version) {
@@ -1691,25 +1706,30 @@
 
   async function openRelated(el) {
     const title = el.dataset.song || "RELATED VIDEOS";
-    const version = showModal(modalTitle(title) + loading());
-
+    const query={
+      member_id:el.dataset.id,
+      year:el.dataset.year,
+      month:el.dataset.month,
+      type:el.dataset.type==="practice"?"practice":"assignment"
+    };
+    const currentHome=S.page==="home"&&homeSnapshot&&hasCachedRead("home")&&
+      num(homeSnapshot.year)===num(query.year)&&num(homeSnapshot.month)===num(query.month);
+    let cached;
+    if(currentHome&&query.type==="practice"){
+      const count=homeSnapshot.members.find(row=>str(row.member_id)===query.member_id)?.practice_count;
+      const matching=list(homeSnapshot,"recent_videos").filter(video=>
+        str(video.member_id)===query.member_id&&videoType(video)==="practice"&&
+        num(video.year)===num(query.year)&&num(video.month)===num(query.month));
+      if(count>0&&new Set(matching.map(video=>str(video.video_id))).size===count)cached=matching;
+    }
+    const version=showModal(modalTitle(title)+(cached?videoGrid(cached):hasCachedRead("videos",query)?"":loading()));
     try {
-      const result = await read("videos", {
-        member_id: el.dataset.id,
-        year: el.dataset.year,
-        month: el.dataset.month,
-        type: el.dataset.type === "practice" ? "practice" : "assignment"
-      });
-
-      if (version !== S.modalVersion) return;
-
-      const videos = list(result, "videos");
+      const videos=cached||list(await read("videos",query),"videos");
+      if(version!==S.modalVersion)return;
       rememberVideos(videos);
-
-      modalContent.innerHTML =
-        modalTitle(title) + videoGrid(videos);
-    } catch (error) {
-      modalError(error, version);
+      if(!cached)modalContent.innerHTML=modalTitle(title)+videoGrid(videos);
+    } catch(error) {
+      modalError(error,version);
     }
   }
 
@@ -2060,22 +2080,25 @@
     }
     const loaders=new Map();
     function rememberOwn(items){for(const v of items)S.ownVideos.set(str(v.video_id),v);rememberVideos(items);}
-    const fetchOwn=async(kind,year=S.year)=>arr((await member("myPage",{year,section:kind})).videos);
+    const ownVideoQuery=()=>({year:S.year,section:"videos"});
+    const fetchOwn=async()=>arr((await member("myPage",ownVideoQuery())).videos);
     async function ownItems(type){
-      if(type==="all")return fetchOwn("videos");
-      if(hasCachedRead("myPage",{year:S.year,section:"videos"},"member")){
-        const videoKind=type==="practice"?"practice":"assignment";
-        return (await fetchOwn("videos")).filter(video=>videoType(video)===videoKind);
-      }
-      return fetchOwn(type);
+      const items=await fetchOwn();
+      if(type==="all")return items;
+      const videoKind=type==="practice"?"practice":"assignment";
+      return items.filter(video=>videoType(video)===videoKind);
     }
+    afterPrimaryPaint(()=>{
+      if(active()&&!document.hidden&&!dialog.open&&!S.writing&&!S.revalidating)void fetchOwn().catch(()=>{});
+    });
     for(const panel of app.querySelectorAll("[data-my-lazy]")){
       const kind=panel.dataset.myLazy,root=panel.querySelector("[data-my-content]");
       let loadVersion=0;
       const run=async(force=false)=>{
         if(!active()||!panel.isConnected||!panel.open||(!force&&panel.dataset.loaded))return;
         const request=++loadVersion,selected=ownType;
-        panel.dataset.loaded="pending";root.innerHTML=loading();
+        panel.dataset.loaded="pending";
+        if(!["calendar","videos"].includes(kind)||!hasCachedRead("myPage",ownVideoQuery(),"member"))root.innerHTML=loading();
         const currentRequest=()=>active()&&panel.isConnected&&request===loadVersion;
         try{
           if(kind==="stats"||kind==="goals"){
