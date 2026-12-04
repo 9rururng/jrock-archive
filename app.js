@@ -331,14 +331,14 @@
   const readGenerations = new Map();
   let cacheGeneration = 0;
   const FIVE_MINUTES = 300000;
-  const publicTTL = {home:FIVE_MINUTES,yearly:600000,members:FIVE_MINUTES,publicGrowthRanks:FIVE_MINUTES,publicProfiles:600000,publicAchievementCatalog:3600000,videos:FIVE_MINUTES};
+  const publicTTL = {home:FIVE_MINUTES,yearly:600000,members:FIVE_MINUTES,publicGrowthRanks:FIVE_MINUTES,publicProfiles:600000,publicAchievementCatalog:3600000,publicCatalogStats:FIVE_MINUTES,publicCatalogHolders:FIVE_MINUTES,videos:FIVE_MINUTES};
   const privateTTL = {home:FIVE_MINUTES,yearly:600000,members:FIVE_MINUTES,myPage:FIVE_MINUTES,growth:FIVE_MINUTES,growthRanks:FIVE_MINUTES,myActivity:FIVE_MINUTES,videos:FIVE_MINUTES};
   const safeReads = new Set([...Object.keys(publicTTL),...Object.keys(privateTTL),"dataRevisions","video","member","getComments","comments","getVideoLike","getUnreadNotificationCount","getNotifications","sessionCheck","myAssignmentPeriods","searchMentionMembers"]);
   const adminReads = new Set(["adminSession","adminMembers","adminGetMembers","adminVideos","adminComments","adminGetComments","adminAuditHistory","adminGrowthPreview","adminActivityHistory","adminMemberHistory"]);
   // Do not invalidate rank data when an activity is written; the actual XP/award commit changes its revision.
   const videoDataReads = ["home","videos","yearly","member","myPage","growth","video"];
   const mutationReads = {
-    growthSave:["growth","publicProfiles"],
+    growthSave:["growth","publicProfiles","publicCatalogStats","publicCatalogHolders"],
     setVideoLike:["video","member","growth"],
     setCommentLike:["getComments","comments","growth"],
     addComment:["getComments","comments","growth"],
@@ -356,7 +356,7 @@
   };
   let revisionTracking=false, revisions=null, revisionTask=null, lastRevisionCheck=0, lastRevisionSuccess=0, revisionAgain=false;
   const revisionKeys=["data","videos","ranks","profiles","growth"];
-  const revisionReadActions=new Set(["home","members","yearly","myPage","growth","growthRanks","publicGrowthRanks","publicProfiles","videos"]);
+  const revisionReadActions=new Set(["home","members","yearly","myPage","growth","growthRanks","publicGrowthRanks","publicProfiles","publicCatalogStats","publicCatalogHolders","videos"]);
   const eventOnlyReads=new Set(["videos","growthRanks","publicGrowthRanks"]);
   function useCachedRead(entry,action){
     // Revision-aware cache never blocks a menu switch while a small version check is in flight.
@@ -388,6 +388,7 @@
       else if(changed.includes("data")){for(const key of videoIndexCache.keys())if(JSON.parse(key)[0]==="members"){videoIndexCache.delete(key);videoListingCache.delete(key);}}
       if(changed.includes("ranks"))for(const a of ["growthRanks","publicGrowthRanks","growth"])invalid.add(a);
       if(changed.includes("growth"))invalid.add("growth");
+      if(changed.some(key=>["data","ranks","profiles"].includes(key))){invalid.add("publicCatalogStats");invalid.add("publicCatalogHolders");}
       if(changed.includes("profiles")){invalid.add("publicProfiles");invalidateProfileRead();}
       if(invalid.size)invalidateReads([...invalid],!changed.includes("videos"));
       if(changed.includes("profiles"))scheduleProfiles();
@@ -408,14 +409,27 @@
     }else if(S.page==="mypage"){
       if(changed.includes("data")||changed.includes("videos"))void S.refreshMyPage?.("remoteData");
       else if(changed.includes("ranks")||changed.includes("growth"))void S.refreshMyGrowth?.();
-    }else if(S.page==="achievements"&&changed.includes("ranks"))window.GrowthView?.refreshPublicRanks?.();
+    }else if(S.page==="achievements"){
+      if(changed.includes("ranks"))window.GrowthView?.refreshPublicRanks?.();
+      if(changed.some(key=>["data","ranks","profiles"].includes(key)))window.GrowthView?.refreshCatalogStats?.();
+    }
   }
   const deferredRevisionRefresh=new Set();
   function flushRevisionRefresh(){if(!deferredRevisionRefresh.size||S.writing||dialog.open||S.revalidating)return;const changed=[...deferredRevisionRefresh];deferredRevisionRefresh.clear();onDataRevisionChanged(changed);}
   function invalidateReads(actions, keepHomeVideos = false) {
     if (!actions) { homeSnapshot=null; cacheGeneration++; publicReads.clear(); pendingReads.clear(); return; }
     if (!keepHomeVideos && actions.includes("home") && homeSnapshot) {
-      homeSnapshot={...homeSnapshot,recent_videos:[]};
+      const members=homeSnapshot.members;
+      const counted=members.some(member=>Number.isInteger(member.practice_count));
+      homeSnapshot={...homeSnapshot,recent_videos:[],members:counted?members.map(member=>({...member,practice_count:undefined})):members};
+      if(counted){
+        delete homeBlocks.members;
+        for(const count of app.querySelectorAll("[data-practice-count]")){
+          count.removeAttribute("data-action");
+          count.disabled=true;
+          count.textContent="연습 확인 중";
+        }
+      }
       delete homeBlocks.videos;
       for(const video of app.querySelectorAll("[data-home-videos] .video-card")){
         S.videos.delete(str(video.querySelector('[data-action="openVideo"]')?.dataset.id));
@@ -494,7 +508,8 @@
         }
       });
 
-      response = await fetch(url.href, {
+      const entry = !S.memberToken && window.CONFIG.takeEntryResponse?.(url.href);
+      response = (entry ? await entry : null) || await fetch(url.href, {
         signal,
         method: "GET",
         cache: "no-store",
@@ -572,6 +587,7 @@
   ================================================ */
 
   function clearPrivateData() {
+    ownProfileIcon="";
     invalidateReads();
     homeBlocks={};homeRenderedVersion=-1;
     pageState.clear(); renderedPage=""; revisions=null;revisionTracking=false;revisionTask=null;lastRevisionCheck=0;lastRevisionSuccess=0;revisionAgain=false;deferredRevisionRefresh.clear();
@@ -661,7 +677,7 @@
   }
 
   let profileById = new Map(), profileByName = new Map(), profileUntil = 0, profileTask = null, profileEpoch = 0;
-  let profileScheduled = false;
+  let profileScheduled = false, ownProfileIcon = "";
   const validIcon = id => /^icon-\d{3}$/.test(str(id)) ? str(id) : "icon-000";
   const validFrame = id => /^frame-(1|10|20|30|50|75|100)$/.test(str(id)) ? str(id) : "frame-1";
   const validBorder=value=>["silver","red","blue","green","purple"].includes(value)?value:"silver";
@@ -669,25 +685,30 @@
     const frame=validFrame(profile?.frame),border=validBorder(profile?.border);
     return `<span class="member-avatar-shell" data-frame="${frame}" data-border="${border}"><img class="member-avatar" width="32" height="32" loading="lazy" decoding="async" alt="" data-frame="${frame}" data-border="${border}" src="./assets/icons/${validIcon(profile?.icon)}.svg"></span>`;
   }
-  function profileInner(profile, nickname) {
+  function profileInner(profile, nickname, ownIcon) {
     const name = str(nickname || profile?.nickname || "회원");
     const title = str(profile?.title_name || "");
-    return `${profileAvatar(profile)}<span class="member-profile-text">${title?`<span class="member-profile-title">${esc(title)}</span>`:""}<span class="member-profile-name">${esc(name)}</span></span>`;
+    return `${profileAvatar(ownIcon?{...profile,icon:ownIcon}:profile)}<span class="member-profile-text">${title?`<span class="member-profile-title">${esc(title)}</span>`:""}<span class="member-profile-name">${esc(name)}</span></span>`;
   }
   function profileLookup(id,nickname) { return id ? profileById.get(str(id)) : profileByName.get(str(nickname)); }
+  function privateAvatarId(id,profile){
+    return S.memberId&&str(id||profile?.member_id)===S.memberId?ownProfileIcon:"";
+  }
   function memberProfile(id,nickname,size="sm") {
-    return `<span class="member-profile member-profile-${size}" data-member-profile data-profile-id="${esc(id)}" data-profile-name="${esc(nickname || "회원")}">${profileInner(profileLookup(id,nickname),nickname)}</span>`;
+    const profile=profileLookup(id,nickname);
+    return `<span class="member-profile member-profile-${size}" data-member-profile data-profile-id="${esc(id)}" data-profile-name="${esc(nickname || "회원")}">${profileInner(profile,nickname,privateAvatarId(id,profile))}</span>`;
   }
   const hydratedProfiles = new WeakMap();
   function hydrateProfiles() {
     document.querySelectorAll("[data-member-profile]").forEach(node=>{
       const id=node.dataset.profileId, name=node.dataset.profileName;
       const profile = profileLookup(id,name);
+      const ownIcon=privateAvatarId(id,profile);
       const previous = hydratedProfiles.get(node);
-      if (previous && previous.profile === profile && previous.name === name) return;
-      const html = profileInner(profile,name);
+      if (previous && previous.profile === profile && previous.name === name && previous.ownIcon===ownIcon) return;
+      const html = profileInner(profile,name,ownIcon);
       if (html !== previous?.html && html !== node.innerHTML) node.innerHTML = html;
-      hydratedProfiles.set(node,{profile,name,html});
+      hydratedProfiles.set(node,{profile,name,html,ownIcon});
     });
   }
   function refreshPublicProfiles(force=false) {
@@ -709,13 +730,18 @@
     const run=()=>{profileScheduled=false;if(!document.hidden && document.querySelector("[data-member-profile]"))void refreshPublicProfiles();};
     if(typeof requestIdleCallback==="function")requestIdleCallback(run,{timeout:1000});else setTimeout(run,60);
   }
-  function acceptPublicProfile(row){
+  function acceptPublicProfile(row, privateIcon){
     if(!row||str(row.member_id)!==S.memberId)return false;
+    if(privateIcon)ownProfileIcon=validIcon(privateIcon)===validIcon(row.icon)?"":validIcon(privateIcon);
     const v={member_id:str(row.member_id),nickname:str(row.nickname),icon:validIcon(row.icon),frame:validFrame(row.frame),border:validBorder(row.border),title_name:str(row.title_name)};
+    invalidateProfileRead();
+    invalidateReads(["publicProfiles"]);
     profileById.set(v.member_id,v);
     const matches=[...profileById.values()].filter(x=>x.nickname===v.nickname);
     if(matches.length===1)profileByName.set(v.nickname,v);else profileByName.delete(v.nickname);
-    hydrateProfiles();return true;
+    hydrateProfiles();
+    scheduleProfiles();
+    return true;
   }
   window.MemberProfileView={render:memberProfile,avatar:profileAvatar,refresh:()=>refreshPublicProfiles(true),schedule:scheduleProfiles};
   function renderHeader() {
@@ -889,7 +915,7 @@
     </form>`;
   }
 
-  function visibilityField(value = "MEMBERS") {
+  function visibilityField(value = "PUBLIC") {
     return selectField("영상 공개 범위", "visibility", [
       { value: "MEMBERS", label: "회원 공개" },
       { value: "PUBLIC", label: "전체 공개" }
@@ -1063,7 +1089,7 @@
 
     return `<span class="status-mark"
       data-status="${status}"
-      style="color:${item[2]};background:#171717"
+      style="color:var(--status-mark-color,${item[2]});background:#171717"
       title="${item[1]}" aria-label="${item[1]}">
       ${icon(item[0], 18)}
     </span>`;
@@ -1253,6 +1279,7 @@
       }
       drawHome(data, version);
       homeSnapshot = data;
+      seedVideoPageFromHome(data);
     } catch (error) {
       if (request === homeRequest && version === S.pageVersion && homeRenderedVersion !== version) throw error;
     }
@@ -1262,7 +1289,7 @@
     if (!homeSnapshot) return refreshHome(version);
     const cached = hasCachedRead("home");
     perfPhase(cached ? "home:snapshot-hit" : "home:snapshot-stale");
-    drawHome(cached ? homeSnapshot : {...homeSnapshot,recent_videos:[]},version);
+    drawHome(cached ? homeSnapshot : {...homeSnapshot,recent_videos:[],members:homeSnapshot.members.map(member=>({...member,practice_count:undefined}))},version);
     if (!cached) void refreshHome(version);
   }
 
@@ -1335,7 +1362,7 @@
 
       <section class="panel" data-home-block="members">
         <details id="homeMembers" ${S.homeMembersOpen ? "open" : ""}>
-        <summary class="home-members-summary">MEMBERS <span class="muted small">멤버 현황판</span></summary>
+        <summary class="home-members-summary">ACTIVITY <span class="muted small">이달의 활동 현황</span></summary>
         <div id="homeMembersBody"></div>
         </details>
       </section>
@@ -1359,7 +1386,7 @@
     const values = {
       summary: JSON.stringify([year,monthNumber,completed,total,rate,onTime,late,incomplete,paused]),
       members: JSON.stringify(members),
-      challenges: JSON.stringify([year,monthNumber,members]),
+      challenges: JSON.stringify([year,monthNumber,members.map(({practice_count,...member})=>member)]),
       videos: JSON.stringify(videos)
     };
     const changed = key => fresh || values[key] !== homeBlocks[key];
@@ -1387,13 +1414,20 @@
     });
     const memberPanel=$("homeMembers"),challengePanel=$("homeChallenges");
     const mountMembers=()=>{if(!memberPanel.open||memberPanel.dataset.loaded)return;memberPanel.dataset.loaded="yes";$("homeMembersBody").innerHTML=`        <div class="member-grid">
-          ${members.map(m => `
-            <button type="button" class="member-card"
-              data-action="openMember" ${idAttr(m.member_id)}>
-              ${statusMark(memberStatus(m))}
-              <span class="member-name">${memberProfile(m.member_id,m.nickname,"xs")}</span>
-            </button>
-          `).join("")}
+          ${members.map(m => {
+            const count=m.practice_count;
+            const period=`data-year="${year}" data-month="${monthNumber}"`;
+            const known=Number.isInteger(count)&&count>=0;
+            const practiceLabel=known?`연습 ${count}개`:"연습 확인 중";
+            return `<article class="member-card home-activity-card${S.memberId===str(m.member_id)?" home-activity-mine":""}">
+              <button type="button" class="home-activity-profile" data-action="openMember" ${idAttr(m.member_id)} ${period}>
+                ${statusMark(memberStatus(m))}<span class="member-name">${memberProfile(m.member_id,m.nickname,"xs")}</span>
+              </button>
+              <button type="button" class="home-practice-count" data-practice-count ${known&&count>0?`data-action="relatedVideos" data-type="practice" data-song="${esc(m.nickname)} · 이달의 연습 영상" ${idAttr(m.member_id)} ${period}`:"disabled"}>
+                ${icon("play",14)}<span>${practiceLabel}</span>
+              </button>
+            </article>`;
+          }).join("")}
         </div>
         <div style="margin-top:14px">${legend(false)}</div>
 `;};
@@ -1494,7 +1528,10 @@
     if(useCachedRead(cached,action))return cached.request;
     if(cached){videoIndexCache.delete(key);videoListingCache.delete(key);}
     if (videoIndexCache.size >= 64) { const oldest=videoIndexCache.keys().next().value; videoIndexCache.delete(oldest); videoListingCache.delete(oldest); }
-    const request = read(action, Object.fromEntries(videoFilterEntries(filters))).catch(error => {
+    const request = read(action, Object.fromEntries(videoFilterEntries(filters))).then(result=>{
+      if(videoIndexCache.get(key)?.request===request)videoIndexCache.get(key).ready=true;
+      return result;
+    }).catch(error => {
       if (videoIndexCache.get(key)?.request === request) videoIndexCache.delete(key);
       throw error;
     });
@@ -1502,9 +1539,39 @@
     return request;
   }
 
-  async function videoPage(version) {
-    const members = readVideoIndex("members");
+  function seedVideoPageFromHome(data) {
+    const {video_paging:paging,recent_videos:videos}=data;
+    if(!Array.isArray(videos)||!Number.isInteger(paging?.total)||paging.total<videos.length||
+      typeof paging.next_cursor!=="string"||videos.length!==Math.min(12,paging.total)||
+      Boolean(paging.next_cursor)!==(paging.total>12))return;
+    const key=videoIndexKey("videos",{paged:1,compact:1});
+    if(useCachedRead(videoIndexCache.get(key),"videos"))return;
+    videoListingCache.delete(key);
+    videoIndexCache.set(key,{request:Promise.resolve({videos,...paging}),ready:true,until:Date.now()+FIVE_MINUTES});
+  }
 
+  function videoIndexReady(filters) {
+    const entry=videoIndexCache.get(videoIndexKey("videos",filters));
+    return entry?.ready && useCachedRead(entry,"videos");
+  }
+
+  function afterPrimaryPaint(run) {
+    const connection=navigator.connection;
+    if(connection?.saveData||["slow-2g","2g"].includes(connection?.effectiveType))return;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(typeof requestIdleCallback==="function")requestIdleCallback(run,{timeout:300});
+      else setTimeout(run,50);
+    }));
+  }
+
+  function prefetchVideoFromHome(version) {
+    afterPrimaryPaint(()=>{
+      if(version!==S.pageVersion||S.page!=="home"||document.hidden||dialog.open||S.writing)return;
+      void readVideoIndex("videos",videoFilters).catch(()=>{});
+    });
+  }
+
+  async function videoPage(version) {
     app.innerHTML = heading(
       "VIDEO", "소모임의 과제 및 연습 영상 아카이브"
     ) + `
@@ -1533,14 +1600,16 @@
       </div>
 
       <p class="result-count" id="videoCount"></p>
-      <div id="videoResults">${useCachedRead(videoIndexCache.get(videoIndexKey("videos",videoFilters)),"videos")?"":loading()}</div>
+      <div id="videoResults">${videoIndexReady(videoFilters)?"":loading()}</div>
     `;
 
     $("filterType").value = videoFilters.type || "";
     $("filterYear").value = videoFilters.year || "";
     $("filterMonth").value = videoFilters.month || "";
 
-    members.then(result => {
+    await filterVideos(videoFilters);
+    if(version!==S.pageVersion)return;
+    readVideoIndex("members").then(result => {
       if (version !== S.pageVersion) return;
       S.members = list(result,"members");
       $("filterMember").insertAdjacentHTML("beforeend",S.members.map(m =>
@@ -1550,7 +1619,6 @@
     }).catch(error => {
       if (version === S.pageVersion) toast("회원 필터: " + error.message,"error");
     });
-    await filterVideos(videoFilters);
   }
 
   async function filterVideos(savedFilters) {
@@ -1570,7 +1638,7 @@
       };
       videoFilters = filters;
       const key = videoIndexKey("videos",filters);
-      if(!useCachedRead(videoIndexCache.get(key),"videos")) target.innerHTML=loading();
+      if(!videoIndexReady(filters)) target.innerHTML=loading();
       const result = await readVideoIndex("videos", filters);
       const current = () => version === S.filterVersion && pageVersion === S.pageVersion;
       if (!current()) return;
@@ -1638,25 +1706,30 @@
 
   async function openRelated(el) {
     const title = el.dataset.song || "RELATED VIDEOS";
-    const version = showModal(modalTitle(title) + loading());
-
+    const query={
+      member_id:el.dataset.id,
+      year:el.dataset.year,
+      month:el.dataset.month,
+      type:el.dataset.type==="practice"?"practice":"assignment"
+    };
+    const currentHome=S.page==="home"&&homeSnapshot&&hasCachedRead("home")&&
+      num(homeSnapshot.year)===num(query.year)&&num(homeSnapshot.month)===num(query.month);
+    let cached;
+    if(currentHome&&query.type==="practice"){
+      const count=homeSnapshot.members.find(row=>str(row.member_id)===query.member_id)?.practice_count;
+      const matching=list(homeSnapshot,"recent_videos").filter(video=>
+        str(video.member_id)===query.member_id&&videoType(video)==="practice"&&
+        num(video.year)===num(query.year)&&num(video.month)===num(query.month));
+      if(count>0&&new Set(matching.map(video=>str(video.video_id))).size===count)cached=matching;
+    }
+    const version=showModal(modalTitle(title)+(cached?videoGrid(cached):hasCachedRead("videos",query)?"":loading()));
     try {
-      const result = await read("videos", {
-        member_id: el.dataset.id,
-        year: el.dataset.year,
-        month: el.dataset.month,
-        type: "assignment"
-      });
-
-      if (version !== S.modalVersion) return;
-
-      const videos = list(result, "videos");
+      const videos=cached||list(await read("videos",query),"videos");
+      if(version!==S.modalVersion)return;
       rememberVideos(videos);
-
-      modalContent.innerHTML =
-        modalTitle(title) + videoGrid(videos);
-    } catch (error) {
-      modalError(error, version);
+      if(!cached)modalContent.innerHTML=modalTitle(title)+videoGrid(videos);
+    } catch(error) {
+      modalError(error,version);
     }
   }
 
@@ -1926,7 +1999,7 @@
         <div id="myQuickActions" class="my-quick-actions"></div>
         <section class="panel" id="myMonthlyActivity"><h2>이달의 활동</h2><div id="myMonthlyActivityBody"></div></section>
         <details class="panel my-current-song my-accordion" id="myCurrentSong"><summary>현재 연습곡</summary><div id="myCurrentSongBody"></div></details>
-        <details class="panel" data-my-lazy="videos"><summary>내 영상</summary><div class="button-group my-video-tabs" role="group" aria-label="내 영상 종류">${button("과제","ownVideoType",'data-type="assignments" aria-pressed="true"')}${button("연습","ownVideoType",'data-type="practice" aria-pressed="false"')}${button("전체","ownVideoType",'data-type="all" aria-pressed="false"')}</div><div data-my-content></div></details>
+        <details class="panel" data-my-lazy="videos"><summary>내 영상 관리</summary><div class="button-group my-video-tabs" role="group" aria-label="내 영상 종류">${button("과제","ownVideoType",'data-type="assignments" aria-pressed="true"')}${button("연습","ownVideoType",'data-type="practice" aria-pressed="false"')}${button("전체","ownVideoType",'data-type="all" aria-pressed="false"')}</div><div data-my-content></div></details>
         <section class="panel my-collection" id="myCollection"><h2>나의 컬렉션</h2><p class="muted small">내가 획득한 보상 · 개수를 눌러 펼치기</p><div id="myCollectionBody"></div></section>
         <details class="panel" data-my-lazy="calendar"><summary>활동 달력</summary><div id="growthCalendar" data-my-content></div></details>
         <details class="panel" data-my-lazy="yearly"><summary>연간 활동 기록</summary><div data-my-content></div></details>
@@ -2007,22 +2080,25 @@
     }
     const loaders=new Map();
     function rememberOwn(items){for(const v of items)S.ownVideos.set(str(v.video_id),v);rememberVideos(items);}
-    const fetchOwn=async(kind,year=S.year)=>arr((await member("myPage",{year,section:kind})).videos);
+    const ownVideoQuery=()=>({year:S.year,section:"videos"});
+    const fetchOwn=async()=>arr((await member("myPage",ownVideoQuery())).videos);
     async function ownItems(type){
-      if(type==="all")return fetchOwn("videos");
-      if(hasCachedRead("myPage",{year:S.year,section:"videos"},"member")){
-        const videoKind=type==="practice"?"practice":"assignment";
-        return (await fetchOwn("videos")).filter(video=>videoType(video)===videoKind);
-      }
-      return fetchOwn(type);
+      const items=await fetchOwn();
+      if(type==="all")return items;
+      const videoKind=type==="practice"?"practice":"assignment";
+      return items.filter(video=>videoType(video)===videoKind);
     }
+    afterPrimaryPaint(()=>{
+      if(active()&&!document.hidden&&!dialog.open&&!S.writing&&!S.revalidating)void fetchOwn().catch(()=>{});
+    });
     for(const panel of app.querySelectorAll("[data-my-lazy]")){
       const kind=panel.dataset.myLazy,root=panel.querySelector("[data-my-content]");
       let loadVersion=0;
       const run=async(force=false)=>{
         if(!active()||!panel.isConnected||!panel.open||(!force&&panel.dataset.loaded))return;
         const request=++loadVersion,selected=ownType;
-        panel.dataset.loaded="pending";root.innerHTML=loading();
+        panel.dataset.loaded="pending";
+        if(!["calendar","videos"].includes(kind)||!hasCachedRead("myPage",ownVideoQuery(),"member"))root.innerHTML=loading();
         const currentRequest=()=>active()&&panel.isConnected&&request===loadVersion;
         try{
           if(kind==="stats"||kind==="goals"){
@@ -4210,7 +4286,7 @@
   function routeCached(page){
     if(page==="home")return Boolean(homeSnapshot)||hasCachedRead("home");
     if(page==="yearly")return hasCachedRead("yearly",{year:S.year});
-    if(page==="video")return useCachedRead(videoIndexCache.get(videoIndexKey("videos",videoFilters)),"videos");
+    if(page==="video")return videoIndexReady(videoFilters);
     if(page==="mypage")return !S.memberToken||hasCachedRead("myPage",{year:S.year,section:"summary",activity_summary:true},"member");
     return page==="achievements"&&pageState.has(page);
   }
@@ -4248,6 +4324,7 @@
       switch (S.page) {
         case "home":
           await homePage(version);
+          if(version===S.pageVersion)prefetchVideoFromHome(version);
           break;
         case "mypage":
           await myPage(version);
@@ -4257,7 +4334,10 @@
           break;
         case "achievements": {
           app.innerHTML = heading("업적 도감") + '<div id="publicGrowthBook"></div>';
-          await GrowthView.publicCatalog($("publicGrowthBook"),metric=>api("publicGrowthRanks",{metric},"public"),()=>api("publicAchievementCatalog",{},"public"));
+          await GrowthView.publicCatalog($("publicGrowthBook"),metric=>api("publicGrowthRanks",{metric},"public"),()=>api("publicAchievementCatalog",{},"public"),{
+            publicRead:(action,args)=>api(action,args,"public"),
+            personal:S.memberToken&&!S.readOnly?()=>member("growth",{section:"progress"}):null
+          });
           break;
         }
         case "yearly":
@@ -4542,16 +4622,15 @@
 
     consumeInviteFragment();
     renderHeader();
-    render();
+    void render().then(pollNotifications);
     void checkDataRevisions();
-    pollNotifications();
     if(typeof MutationObserver!=="undefined"){
       new MutationObserver(records=>{
         if(records.some(r=>Array.from(r.addedNodes).some(n=>n.nodeType===1&&(n.matches?.("[data-member-profile]")||n.querySelector?.("[data-member-profile]")))))scheduleProfiles();
       }).observe(document.body,{childList:true,subtree:true});
     }
     scheduleProfiles();
-    window.addEventListener("jrock-growth-saved",event=>{if(event.detail?.profile_changed&&!acceptPublicProfile(event.detail.public_profile))void refreshPublicProfiles(true);});
+    window.addEventListener("jrock-growth-saved",event=>{if(event.detail?.profile_changed&&!acceptPublicProfile(event.detail.public_profile,event.detail.profile?.icon))void refreshPublicProfiles(true);});
   }
 
   initialize();
