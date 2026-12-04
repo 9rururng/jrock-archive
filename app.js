@@ -1191,7 +1191,7 @@
           data-id="${esc(video.member_id)}">
           ${memberProfile(video.member_id,video.nickname)}
         </button>
-        <span class="video-type ${type}">${type.toUpperCase()}</span>
+        <span class="video-type ${type}">${type==="assignment"?"과제 영상":"연습 영상"}</span>
       </div>
 
       <button type="button" class="video-thumbnail"
@@ -1219,7 +1219,7 @@
         data-action="openVideo" data-id="${id}">
         <strong class="video-title">${esc(videoTitle(video))}</strong>
 
-        ${video.song_title
+        ${video.song_title && video.song_title!==videoTitle(video)
           ? `<span class="video-song">${esc(video.song_title)}</span>`
           : ""}
 
@@ -1228,7 +1228,8 @@
           : ""}
 
         ${video.memo
-          ? `<span class="video-memo">${esc(shortText(video.memo))}</span>`
+          ? `<span class="video-memo">${esc(video.memo)}</span>${Array.from(str(video.memo)).length>48||str(video.memo).includes("\n")
+            ?button("메모 더 보기","openVideo",idAttr(video.video_id),"video-memo-more button-small button-ghost"):""}`
           : ""}
 
         ${own
@@ -1408,6 +1409,7 @@
         <details id="homeMembers" ${S.homeMembersOpen ? "open" : ""}>
         <summary class="home-members-summary">ACTIVITY <span class="muted small">이달의 활동 현황</span></summary>
         <div id="homeMembersBody"></div>
+        <div class="home-archive-action">${button("과거 달 보기","homeArchive","","button-small button-outline")}</div>
         </details>
       </section>
 
@@ -1521,6 +1523,44 @@
   /* ================================================
      10. VIDEO PAGE / FILTERS
   ================================================ */
+
+  function openHomeArchive() {
+    const current=today().slice(0,7);
+    const [year,month]=current.split("-").map(Number);
+    const latest=new Date(Date.UTC(year,month-2,1)).toISOString().slice(0,7);
+    const version=showModal(modalTitle("과거 달 보기")+
+      `<div class="home-archive-controls"><label>연월 <input id="homeArchivePeriod" type="month" max="${latest}" value="${latest}"></label>
+      ${button("현재 달 보기","closeModal","","button-small button-outline")}</div><div id="homeArchiveBody"></div>`);
+    const input=$("homeArchivePeriod"),body=$("homeArchiveBody");
+    let selection=0;
+    async function load() {
+      const period=input.value,seq=++selection;
+      if(!/^\d{4}-\d{2}$/.test(period)||period>=current){
+        body.innerHTML=empty("현재 달 이전의 연월을 선택하세요.");
+        return;
+      }
+      const [selectedYear,selectedMonth]=period.split("-").map(Number);
+      if(selectedMonth<1||selectedMonth>12)return;
+      body.innerHTML=loading();
+      try {
+        const yearly=await read("yearly",{year:selectedYear});
+        if(version!==S.modalVersion||seq!==selection||!body.isConnected)return;
+        const rows=list(yearly,"members").map(member=>({member,month:monthData(member,selectedMonth)}))
+          .filter(({month})=>!month.before_join&&(month.had_membership||month.eligible||month.assignment_count||month.challenge_id));
+        const eligible=rows.filter(({month})=>month.eligible);
+        const completed=eligible.filter(({month})=>month.completed||["ON_TIME","LATE"].includes(month.submission_status));
+        body.innerHTML=rows.length?
+          `<p>${esc(period)} · 과제 완료 ${completed.length} / ${eligible.length}</p>
+          <ul class="home-archive-list">${rows.map(({member,month})=>
+            `<li>${statusMark(monthStatus(month))}<div>${memberProfile(member.member_id,member.nickname,"sm")}
+            ${month.song_title?`<small>${esc(month.song_title)}${month.artist?` · ${esc(month.artist)}`:""}</small>`:""}</div>
+            ${month.assignment_count?button("과제 영상","relatedVideos",idAttr(member.member_id)+` data-year="${selectedYear}" data-month="${selectedMonth}"`,"button-small"):""}</li>`).join("")}</ul>`+
+          legend(true):empty("선택한 달의 활동 기록이 없습니다.");
+      }catch(error){if(version===S.modalVersion&&seq===selection)body.innerHTML=errorHtml(error);}
+    }
+    input.addEventListener("change",load);
+    void load();
+  }
 
   function yearOptions(selected, includeAll = false) {
     const current = num(today().slice(0, 4));
@@ -4078,6 +4118,9 @@
 
       case "openVideo":
         return openVideo(id);
+
+      case "homeArchive":
+        return openHomeArchive();
 
       case "openMember":
         return openMember(id, num(el.dataset.year) || S.year);

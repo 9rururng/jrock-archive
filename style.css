@@ -4350,3 +4350,51 @@ input[type="date"] {
 [data-public-entries] [data-unearned] > summary :is(img,.reward-symbol,strong) { opacity:.68; }
 
 .home-preview { min-height:180px; }
+
+
+.home-archive-action { display:flex; justify-content:flex-end; margin-top:10px; }
+.home-archive-controls, .catalog-holder-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.home-archive-list { list-style:none; display:grid; gap:8px; padding:0; }
+.home-archive-list li { display:flex; align-items:center; gap:10px; padding:10px; background:var(--surface); border-radius:8px; }
+.home-archive-list li > div { flex:1; min-width:0; }
+.home-archive-list small { display:block; overflow-wrap:anywhere; }
+
+[data-catalog-kind="title"] .reward-grid { grid-template-columns:minmax(0,1fr); }
+[data-catalog-kind="title"] .reward-card[open] { grid-column:auto; }
+[data-catalog-kind="title"] .reward-symbol { display:none; }
+[data-catalog-kind="title"] .reward-card > summary {
+  min-height:48px;
+  padding:10px 14px;
+  flex-direction:row;
+  justify-content:space-between;
+  text-align:left;
+}
+[data-catalog-kind="title"] .reward-card > summary::after { content:"›"; color:var(--muted); font-size:18px; }
+[data-catalog-kind="title"] .reward-card[open] > summary::after { transform:rotate(90deg); }
+[data-public-entries] [data-unearned] > summary :is(img,.reward-symbol) { opacity:.38; }
+[data-public-entries] [data-unearned] > summary strong { opacity:.76; }
+.catalog-reward-status { margin:8px 0; padding:8px 10px; background:var(--surface); border-radius:8px; }
+.catalog-reward-status [data-reward-ownership] { font-weight:700; }
+.catalog-holder-actions [data-holders] { margin:0; }
+
+.video-card-body { min-width:0; }
+.video-card :is(.video-title,.video-song,.video-artist,.video-memo) {
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+  max-width:100%;
+  overflow:hidden;
+  overflow-wrap:anywhere;
+  white-space:normal;
+}
+.video-card .video-memo { white-space:pre-wrap; }
+.video-memo-more { width:max-content; max-width:100%; padding-inline:4px; }
+.video-card.assignment .video-type { border:1px solid #8c7ae8; }
+.video-card.practice .video-type { border:1px solid #526171; }
+
+.my-goal-current, .my-goal-next { padding:12px; border:1px solid var(--border); border-radius:10px; }
+.my-goal-current { margin-block:8px; background:var(--surface); }
+.my-goal-current h3, .my-goal-next h3 { margin:0 0 8px; }
+.my-goal-current p { margin:0; }
+.my-goal-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.my-goal-fields label { display:grid; gap:4px; min-width:0; }
