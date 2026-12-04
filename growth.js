@@ -267,7 +267,7 @@ window.GrowthView = (() => {
   }
   let refreshRanks=null,refreshCatalogStats=null;
   let titlePromise=null;
-  const publicState={tab:"achievement",query:"",category:"",limit:20,metric:"xp",expanded:false};
+  const publicState={tab:"achievement",query:"",category:"",rarity:"",sort:"",limit:20,metric:"xp",expanded:false,open:new Set()};
   function publicTitles(){
     if(!titlePromise)titlePromise=fetch("./public-titles.json").then(r=>{if(!r.ok)throw new Error("칭호 도감 조회 실패");return r.json();}).then(rows=>{if(!Array.isArray(rows))throw new Error("칭호 응답 오류");return titleValue=rows.filter(r=>/^T\d{3}$/.test(r.id)&&typeof r.name==="string");}).catch(err=>{titlePromise=null;throw err;});return titlePromise;
   }
@@ -350,11 +350,11 @@ window.GrowthView = (() => {
       if(sort.value==="rate")items.sort((a,b)=>(totals(kind,a.id)?.rate??Infinity)-(totals(kind,b.id)?.rate??Infinity));
       const slice=items.slice(0,state.limit);
       const grid=append&&entries.querySelector(".reward-grid");
-      const open=new Set([...entries.querySelectorAll("[data-reward-id][open]")].map(el=>el.dataset.rewardId));
+
       if(grid){const offset=grid.children.length;grid.insertAdjacentHTML("beforeend",rewardCardMarkup(slice.slice(offset),kind,{},offset));}
       else entries.innerHTML=slice.length?rewardCards(slice,kind):'<p class="muted">검색 결과가 없습니다.</p>';
       bindRewardDetails(entries,slice,kind,details);
-      for(const row of entries.querySelectorAll("[data-reward-id]"))if(open.has(row.dataset.rewardId))row.open=true;
+      for(const row of entries.querySelectorAll("[data-reward-id]"))if(state.open.has(row.dataset.rewardId))row.open=true;
       more.hidden=items.length<=state.limit;
     }
     function loadStats(force=false){
@@ -387,14 +387,22 @@ window.GrowthView = (() => {
         filter.innerHTML=option("","전체 분류")+categories.map(c=>option(c,c)).join("");
         if(kind==="achievement")filter.value=state.category;
         rarity.closest("label").hidden=!rarities.length;rarity.innerHTML=option("","전체 희귀도")+rarities.map(r=>option(r,r)).join("");
-        sort.closest("label").hidden=kind==="title";if(kind==="title")sort.value="";
+        rarity.value=kind==="achievement"?state.rarity:"";
+        sort.closest("label").hidden=kind==="title";
+        sort.value=kind==="achievement"?state.sort:"";
         draw();
       }catch(err){if(root.isConnected&&current===version){entries.innerHTML='<p role="alert">'+e(err.message)+'</p>'+button("다시 시도","data-catalog-retry");entries.querySelector("[data-catalog-retry]").onclick=()=>void loadTab();}}
     }
     for(const b of root.querySelectorAll("[data-catalog-tab]"))b.onclick=()=>{if(state.tab===b.dataset.catalogTab)return;state.tab=b.dataset.catalogTab;state.limit=20;for(const el of root.querySelectorAll("[data-catalog-tab]"))el.setAttribute("aria-pressed",String(el===b));if(owned)owned.value="";void loadTab();};
     const reset=()=>{state.limit=20;draw();};
     filter.onchange=()=>{state.category=filter.value;reset();};
-    rarity.onchange=reset;sort.onchange=reset;
+    rarity.onchange=()=>{state.rarity=rarity.value;reset();};
+    sort.onchange=()=>{state.sort=sort.value;reset();};
+    entries.addEventListener("toggle",event=>{
+      const id=event.target.dataset?.rewardId;
+      if(!id)return;
+      if(event.target.open)state.open.add(id);else state.open.delete(id);
+    },true);
     search.oninput=()=>{state.query=search.value;reset();};
     if(owned)owned.onchange=reset;
     if(progressButton)progressButton.onclick=async()=>{
