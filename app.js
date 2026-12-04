@@ -1525,8 +1525,6 @@
   }
 
   async function videoPage(version) {
-    const members = readVideoIndex("members");
-
     app.innerHTML = heading(
       "VIDEO", "소모임의 과제 및 연습 영상 아카이브"
     ) + `
@@ -1562,7 +1560,9 @@
     $("filterYear").value = videoFilters.year || "";
     $("filterMonth").value = videoFilters.month || "";
 
-    members.then(result => {
+    await filterVideos(videoFilters);
+    if(version!==S.pageVersion)return;
+    readVideoIndex("members").then(result => {
       if (version !== S.pageVersion) return;
       S.members = list(result,"members");
       $("filterMember").insertAdjacentHTML("beforeend",S.members.map(m =>
@@ -1572,7 +1572,6 @@
     }).catch(error => {
       if (version === S.pageVersion) toast("회원 필터: " + error.message,"error");
     });
-    await filterVideos(videoFilters);
   }
 
   async function filterVideos(savedFilters) {
@@ -4565,9 +4564,8 @@
 
     consumeInviteFragment();
     renderHeader();
-    render();
+    void render().then(pollNotifications);
     void checkDataRevisions();
-    pollNotifications();
     if(typeof MutationObserver!=="undefined"){
       new MutationObserver(records=>{
         if(records.some(r=>Array.from(r.addedNodes).some(n=>n.nodeType===1&&(n.matches?.("[data-member-profile]")||n.querySelector?.("[data-member-profile]")))))scheduleProfiles();
