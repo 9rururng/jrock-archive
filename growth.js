@@ -300,10 +300,17 @@ window.GrowthView = (() => {
     controls.innerHTML='<label>희귀도<select data-rarity></select></label><label>정렬<select data-sort>'+option("","기본")+option("rarity","희귀도")+option("rate","낮은 달성률")+'</select></label>'+(options.personal?'<button type="button" class="button" data-my-progress aria-pressed="false">내 진행률</button><label hidden>보유<select data-owned>'+option("","전체")+option("yes","획득")+option("no","미획득")+'</select></label>':'')+'<span role="status" data-catalog-status></span>';
     const rarity=controls.querySelector("[data-rarity]"),sort=controls.querySelector("[data-sort]"),owned=controls.querySelector("[data-owned]"),progressButton=controls.querySelector("[data-my-progress]");
     const ordered=["COMMON","UNCOMMON","RARE","EPIC","LEGENDARY","MYTHIC"];
-    let catalog=catalogValue||[],titles=titleValue||[],version=0,stats=null,personal=null,statsTask=null,statsVersion=0,statsStatus="획득 통계 확인 중";
+    let catalog=catalogValue||[],titles=titleValue||[],version=0,stats=null,personal=null,statsTask=null,statsVersion=0,statsStatus="획득 통계 확인 중",ownedRewards=null;
     const normalize=v=>String(v||"").normalize("NFKC").toLowerCase();
     const totals=(kind,id)=>stats?.[kind==="title"?"titles":"achievements"]?.[id];
     const has=(kind,id)=>kind==="title"?personal?.titles?.includes(id):personal?.achievements?.[id]?.earned;
+    function markOwnership(){
+      if(!ownedRewards)return;
+      const kind=state.tab==="title"?"titles":"achievements";
+      for(const card of entries.querySelectorAll("[data-reward-id]")){
+        card.toggleAttribute("data-unearned",!ownedRewards[kind].has(card.dataset.rewardId));
+      }
+    }
     function details(item,kind,node){
       const panel=document.createElement("div");
       panel.className="catalog-extra";
@@ -354,6 +361,7 @@ window.GrowthView = (() => {
       if(grid){const offset=grid.children.length;grid.insertAdjacentHTML("beforeend",rewardCardMarkup(slice.slice(offset),kind,{},offset));}
       else entries.innerHTML=slice.length?rewardCards(slice,kind):'<p class="muted">검색 결과가 없습니다.</p>';
       bindRewardDetails(entries,slice,kind,details);
+      markOwnership();
       for(const row of entries.querySelectorAll("[data-reward-id]"))if(state.open.has(row.dataset.rewardId))row.open=true;
       more.hidden=items.length<=state.limit;
     }
@@ -425,6 +433,13 @@ window.GrowthView = (() => {
       window.__JROCK_PERF__?.("catalog:more:end");
     };
     await loadTab();
+    if(root.isConnected&&options.ownership){
+      options.ownership().then(value=>{
+        if(!root.isConnected||!Array.isArray(value.achievements)||!Array.isArray(value.titles))return;
+        ownedRewards={achievements:new Set(value.achievements),titles:new Set(value.titles)};
+        markOwnership();
+      }).catch(()=>{});
+    }
     if(root.isConnected){
       if(typeof requestIdleCallback==="function")requestIdleCallback(()=>{if(root.isConnected)loadStats();},{timeout:1500});
       else setTimeout(()=>{if(root.isConnected)loadStats();},200);

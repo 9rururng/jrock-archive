@@ -4342,3 +4342,7 @@ input[type="date"] {
 .catalog-extra { overflow-wrap:anywhere; }
 .catalog-extra [data-holders] { margin:0 4px 4px 0; }
 .catalog-extra ul { margin:6px 0; padding-left:18px; }
+
+.home-activity-profile .member-profile-name { font-size:.95em; }
+.home-activity-profile .status-mark[data-status="INCOMPLETE"] svg { width:23px; height:23px; }
+[data-public-entries] [data-unearned] > summary :is(img,.reward-symbol,strong) { opacity:.68; }
