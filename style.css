@@ -1070,6 +1070,9 @@ input[type="date"] {
   [data-home-block="members"] + .section { margin-top: 24px; }
 }
 [data-home-block="members"] .home-activity-card { display:grid; grid-template-rows:1fr 20px; gap:4px; min-height:120px; }
+@media (max-width: 700px) {
+  [data-home-block="members"] .home-activity-card { min-height:108px; }
+}
 [data-home-block="members"] .home-activity-mine { border-color:var(--accent); }
 .home-activity-profile { min-width:0; width:100%; align-self:stretch; display:grid; grid-template-rows:23px 1fr; justify-items:center; gap:4px; padding:0; border:0; background:none; color:inherit; cursor:pointer; }
 .home-activity-profile .member-name { display:flex; max-width:100%; align-items:center; justify-content:center; }
