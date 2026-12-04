@@ -415,7 +415,17 @@
   function invalidateReads(actions, keepHomeVideos = false) {
     if (!actions) { homeSnapshot=null; cacheGeneration++; publicReads.clear(); pendingReads.clear(); return; }
     if (!keepHomeVideos && actions.includes("home") && homeSnapshot) {
-      homeSnapshot={...homeSnapshot,recent_videos:[]};
+      const members=homeSnapshot.members;
+      const counted=members.some(member=>Number.isInteger(member.practice_count));
+      homeSnapshot={...homeSnapshot,recent_videos:[],members:counted?members.map(member=>({...member,practice_count:undefined})):members};
+      if(counted){
+        delete homeBlocks.members;
+        for(const count of app.querySelectorAll("[data-practice-count]")){
+          count.removeAttribute("data-action");
+          count.disabled=true;
+          count.textContent="연습 확인 중";
+        }
+      }
       delete homeBlocks.videos;
       for(const video of app.querySelectorAll("[data-home-videos] .video-card")){
         S.videos.delete(str(video.querySelector('[data-action="openVideo"]')?.dataset.id));
@@ -1064,7 +1074,7 @@
 
     return `<span class="status-mark"
       data-status="${status}"
-      style="color:${item[2]};background:#171717"
+      style="color:var(--status-mark-color,${item[2]});background:#171717"
       title="${item[1]}" aria-label="${item[1]}">
       ${icon(item[0], 18)}
     </span>`;
@@ -1263,7 +1273,7 @@
     if (!homeSnapshot) return refreshHome(version);
     const cached = hasCachedRead("home");
     perfPhase(cached ? "home:snapshot-hit" : "home:snapshot-stale");
-    drawHome(cached ? homeSnapshot : {...homeSnapshot,recent_videos:[]},version);
+    drawHome(cached ? homeSnapshot : {...homeSnapshot,recent_videos:[],members:homeSnapshot.members.map(member=>({...member,practice_count:undefined}))},version);
     if (!cached) void refreshHome(version);
   }
 
@@ -1336,7 +1346,7 @@
 
       <section class="panel" data-home-block="members">
         <details id="homeMembers" ${S.homeMembersOpen ? "open" : ""}>
-        <summary class="home-members-summary">MEMBERS <span class="muted small">과제 현황</span></summary>
+        <summary class="home-members-summary">ACTIVITY <span class="muted small">이달의 활동 현황</span></summary>
         <div id="homeMembersBody"></div>
         </details>
       </section>
@@ -1388,13 +1398,20 @@
     });
     const memberPanel=$("homeMembers"),challengePanel=$("homeChallenges");
     const mountMembers=()=>{if(!memberPanel.open||memberPanel.dataset.loaded)return;memberPanel.dataset.loaded="yes";$("homeMembersBody").innerHTML=`        <div class="member-grid">
-          ${members.map(m => `
-            <button type="button" class="member-card"
-              data-action="openMember" ${idAttr(m.member_id)}>
-              ${statusMark(memberStatus(m))}
-              <span class="member-name">${memberProfile(m.member_id,m.nickname,"xs")}</span>
-            </button>
-          `).join("")}
+          ${members.map(m => {
+            const count=m.practice_count;
+            const period=`data-year="${year}" data-month="${monthNumber}"`;
+            const known=Number.isInteger(count)&&count>=0;
+            const practiceLabel=known?`연습 ${count}개`:"연습 확인 중";
+            return `<article class="member-card home-activity-card${S.memberId===str(m.member_id)?" home-activity-mine":""}">
+              <button type="button" class="home-activity-profile" data-action="openMember" ${idAttr(m.member_id)} ${period}>
+                ${statusMark(memberStatus(m))}<span class="member-name">${memberProfile(m.member_id,m.nickname,"xs")}</span>
+              </button>
+              <button type="button" class="home-practice-count" data-practice-count ${known&&count>0?`data-action="relatedVideos" data-type="practice" data-song="${esc(m.nickname)} · 이달의 연습 영상" ${idAttr(m.member_id)} ${period}`:"disabled"}>
+                ${icon("play",14)}<span>${practiceLabel}</span>
+              </button>
+            </article>`;
+          }).join("")}
         </div>
         <div style="margin-top:14px">${legend(false)}</div>
 `;};
@@ -1666,7 +1683,7 @@
         member_id: el.dataset.id,
         year: el.dataset.year,
         month: el.dataset.month,
-        type: "assignment"
+        type: el.dataset.type === "practice" ? "practice" : "assignment"
       });
 
       if (version !== S.modalVersion) return;

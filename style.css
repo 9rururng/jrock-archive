@@ -1066,6 +1066,18 @@ input[type="date"] {
   margin-bottom: 12px;
 }
 
+@media (min-width: 768px) {
+  [data-home-block="members"] + .section { margin-top: 24px; }
+}
+[data-home-block="members"] .home-activity-card { display:grid; grid-template-rows:1fr 20px; gap:4px; min-height:120px; }
+[data-home-block="members"] .home-activity-mine { border-color:var(--accent); }
+.home-activity-profile { min-width:0; width:100%; align-self:stretch; display:grid; grid-template-rows:23px 1fr; justify-items:center; gap:4px; padding:0; border:0; background:none; color:inherit; cursor:pointer; }
+.home-activity-profile .member-name { display:flex; max-width:100%; align-items:center; justify-content:center; }
+.home-practice-count { display:flex; gap:4px; justify-content:center; align-items:center; border:0; padding:0; background:none; color:#B9C8ED; font-size:11px; white-space:nowrap; cursor:pointer; }
+.home-practice-count svg { color:#9CACE1; }
+.home-practice-count:disabled,.home-practice-count:disabled svg { color:#888888; cursor:default; }
+[data-home-block="members"] :is(.status-mark,.status-icon)[data-status="INCOMPLETE"] { --status-mark-color:#B0B0B0; }
+
 #monthlyCompletion > summary::after {
   content: "";
   border: solid currentColor;
