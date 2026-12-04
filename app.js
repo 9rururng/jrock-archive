@@ -2440,9 +2440,9 @@
         </div>`;
   }
 
-  function mountVideoDetail(video,checked,focusComment) {
-    S.videoId=str(video.video_id);
-    modalContent.innerHTML=`<div class="video-detail"><div data-video-content>${videoDetailMarkup(video,checked)}</div>
+  function mountVideoDetail(id,video,focusComment) {
+    S.videoId=str(id);
+    modalContent.innerHTML=`<div class="video-detail"><div data-video-content>${video?videoDetailMarkup(video,false):'<div class="video-detail-header"><h2 class="video-detail-title">영상 상세</h2></div>'}</div>
       ${S.readOnly?"":`<section class="comments-section" id="commentsSection">
         <details id="commentDetails" ${focusComment?"open":""}>
           <summary>${S.memberToken?"댓글 보기 · 작성":"댓글 보기"}</summary><div id="commentBody"></div>
@@ -2456,6 +2456,10 @@
       $("commentBody").innerHTML=loading("댓글을 불러오는 중입니다.");
       void loadComments(focusComment);
     };
+    detail.querySelector("summary").addEventListener("pointerdown",event=>{
+      if(event.button!==0||detail.open||detail.dataset.loaded||document.hidden||navigator.connection?.saveData)return;
+      void readVideoComments(commentListQuery(S.videoId,focusComment)).catch(()=>{});
+    },{passive:true});
     detail.addEventListener("toggle",open);
     if(focusComment)open();
   }
@@ -2464,8 +2468,9 @@
     clearTimeout(videoIntentTimer);
     const cached=S.videos.get(str(id));
     const knownPublic=cached?.visibility==="PUBLIC";
-    const version=showModal(knownPublic?"":loading());
-    if(knownPublic)mountVideoDetail(cached,false,focusComment);
+    const commentFirst=Boolean(focusComment)&&!S.readOnly;
+    const version=showModal(knownPublic||commentFirst?"":loading());
+    if(knownPublic||commentFirst)mountVideoDetail(id,knownPublic?cached:null,focusComment);
     try{
       const query={video_id:id};
       let result;
@@ -2486,9 +2491,8 @@
         video.liked_by_me=S.memberToken&&cached.liked_by_me===true;
       }
       rememberVideos([video]);
-      const preview=modalContent.querySelector("[data-video-content]");
-      if(preview)preview.innerHTML=videoDetailMarkup(video,true);
-      else mountVideoDetail(video,true,focusComment);
+      if(!modalContent.querySelector("[data-video-content]"))mountVideoDetail(id,null,focusComment);
+      modalContent.querySelector("[data-video-content]").innerHTML=videoDetailMarkup(video,true);
     }catch(error){modalError(error,version);}
   }
 
@@ -2551,7 +2555,7 @@
     return output + esc(str(content).slice(offset));
   }
 
-  function commentHtml(comment, reply = false) {
+  function commentHtml(comment, reply = false, expand = true) {
     const id = esc(comment.comment_id);
     const deleted = Boolean(comment.is_deleted);
 
@@ -2595,7 +2599,7 @@
         </div>
       `}
 
-      ${!reply && (num(comment.reply_count)||arr(comment.replies).length) ? `<details class="comment-reply-details" data-reply-parent="${id}" ${arr(comment.replies).length ? 'open data-loaded="yes"' : ''}><summary>답글 ${num(comment.reply_count)||arr(comment.replies).length}개</summary><div class="comment-replies">${arr(comment.replies).map(item=>commentHtml(item,true)).join("")}</div></details>`:""}
+      ${!reply && (num(comment.reply_count)||arr(comment.replies).length) ? `<details class="comment-reply-details" data-reply-parent="${id}" ${arr(comment.replies).length ? `${expand?'open ':''}data-loaded="yes"` : ''}><summary>답글 ${num(comment.reply_count)||arr(comment.replies).length}개</summary><div class="comment-replies">${arr(comment.replies).map(item=>commentHtml(item,true)).join("")}</div></details>`:""}
     </article>`;
   }
 
@@ -2664,6 +2668,10 @@
       if(panel.open&&!panel.dataset.loaded)void loadReplyDetails(panel,version,videoId);
     });
   }
+  function commentListQuery(videoId,focusComment) {
+    return {video_id:videoId,roots_only:focusComment?0:1};
+  }
+
   function readVideoComments(query) {
     if(S.memberToken)return member("getComments",query);
     return api("publicComments",query,"public");
@@ -2708,9 +2716,7 @@
     const openParents=Array.from($("commentBody")?.querySelectorAll("[data-reply-parent][open]")||[],el=>el.dataset.replyParent);
 
     try {
-      const data = await readVideoComments({
-        video_id: videoId, roots_only: !focusComment?1:0
-      });
+      const data = await readVideoComments(commentListQuery(videoId,focusComment));
 
       if (
         version !== S.modalVersion ||
@@ -2732,7 +2738,7 @@
 
         <div class="comment-list">
           ${S.comments.length
-            ? S.comments.map(c => commentHtml(c)).join("")
+            ? S.comments.map(c => commentHtml(c,false,openParents.includes(str(c.comment_id))||Boolean(focusComment&&arr(c.replies).some(reply=>str(reply.comment_id)===focusComment)))).join("")
             : empty(S.memberToken?"첫 번째 댓글을 작성해보세요.":"댓글이 없습니다.")}
         </div>`;
 
@@ -3278,22 +3284,18 @@
     }
   }
 
-  async function openNotification(el) {
-    const version = S.modalVersion;
-
-    await member("readNotification", {
-      notification_id: el.dataset.id
-    });
-
-    if (version !== S.modalVersion) return;
+  function openNotification(el) {
+    const authVersion=S.authVersion;
+    if(el.classList.contains("unread")){
+      void member("readNotification",{notification_id:el.dataset.id}).then(()=>{
+        if(authVersion===S.authVersion)void pollNotifications();
+      }).catch(()=>{
+        if(authVersion===S.authVersion)toast("알림 읽음 상태를 저장하지 못했습니다.","error");
+      });
+    }
 
     if(el.dataset.kind==="GROWTH"){closeModal();navigate("achievements");return;}
-    await openVideo(
-      el.dataset.video,
-      el.dataset.comment || ""
-    );
-
-    pollNotifications();
+    return openVideo(el.dataset.video,el.dataset.comment||"");
   }
 
   /* ================================================
