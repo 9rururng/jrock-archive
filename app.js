@@ -333,16 +333,16 @@
   const FIVE_MINUTES = 300000;
   const publicTTL = {home:FIVE_MINUTES,yearly:600000,members:FIVE_MINUTES,publicGrowthRanks:FIVE_MINUTES,publicProfiles:600000,publicAchievementCatalog:3600000,publicCatalogStats:FIVE_MINUTES,publicCatalogHolders:FIVE_MINUTES,videos:FIVE_MINUTES};
   const privateTTL = {home:FIVE_MINUTES,yearly:600000,members:FIVE_MINUTES,myPage:FIVE_MINUTES,growth:FIVE_MINUTES,growthRanks:FIVE_MINUTES,myActivity:FIVE_MINUTES,videos:FIVE_MINUTES};
-  const safeReads = new Set([...Object.keys(publicTTL),...Object.keys(privateTTL),"dataRevisions","video","member","getComments","comments","getVideoLike","getUnreadNotificationCount","getNotifications","sessionCheck","myAssignmentPeriods","searchMentionMembers"]);
+  const safeReads = new Set([...Object.keys(publicTTL),...Object.keys(privateTTL),"dataRevisions","video","member","getComments","publicComments","comments","getVideoLike","getUnreadNotificationCount","getNotifications","sessionCheck","myAssignmentPeriods","searchMentionMembers"]);
   const adminReads = new Set(["adminSession","adminMembers","adminGetMembers","adminVideos","adminComments","adminGetComments","adminAuditHistory","adminGrowthPreview","adminActivityHistory","adminMemberHistory"]);
   // Do not invalidate rank data when an activity is written; the actual XP/award commit changes its revision.
   const videoDataReads = ["home","videos","yearly","member","myPage","growth","video"];
   const mutationReads = {
     growthSave:["growth","publicProfiles","publicCatalogStats","publicCatalogHolders"],
     setVideoLike:["video","member","growth"],
-    setCommentLike:["getComments","comments","growth"],
-    addComment:["getComments","comments","growth"],
-    updateComment:["getComments","comments"],deleteComment:["getComments","comments","growth"],
+    setCommentLike:["getComments","publicComments","comments","growth"],
+    addComment:["getComments","publicComments","comments","growth"],
+    updateComment:["getComments","publicComments","comments"],deleteComment:["getComments","publicComments","comments","growth"],
     readNotification:["getUnreadNotificationCount","getNotifications"],readAllNotifications:["getUnreadNotificationCount","getNotifications"],
     adminIssueInvite:[],adminIssueMemberInvite:[],adminResetPin:[],adminResetMemberPin:[],
     addAssignment:videoDataReads,addPractice:videoDataReads,updateVideo:videoDataReads,deleteVideo:videoDataReads,saveChallenge:videoDataReads,
@@ -2311,51 +2311,37 @@
      14. VIDEO DETAIL
   ================================================ */
 
-  async function openVideo(id, focusComment = "") {
-    const cached = S.videos.get(str(id));
-    const knownPublic = cached?.visibility === "PUBLIC";
-    const image = knownPublic ? thumbnail(cached) : "";
-    const version = showModal(knownPublic ? `
-      <div class="video-detail">
-        <h2 class="video-detail-title">${esc(videoTitle(cached))}</h2>
-        ${image ? `<div class="video-player"><img src="${esc(image)}" alt="" referrerpolicy="no-referrer"></div>` : ""}
-      </div>` : loading());
+  let publicVideoIntent=null, videoIntentTimer=null;
+  function warmPublicVideo(id) {
+    const version=S.authVersion, generation=readGenerations.get("video")||0;
+    const current=publicVideoIntent;
+    if(current?.id===id&&current.version===version&&current.generation===generation&&Date.now()-current.started<2000)return current.promise;
+    const promise=api("video",{video_id:id,compact:1},"public");
+    publicVideoIntent={id,version,generation,started:Date.now(),promise};
+    return promise;
+  }
 
-    try {
-      const query = { video_id: id };
-      let result;
-      if (knownPublic) {
-        try {
-          result = await api("video", query, "public");
-        } catch (error) {
-          if (version !== S.modalVersion || !S.memberToken || error.message !== "영상을 찾을 수 없습니다.") throw error;
-          result = await read("video", query);
-        }
-      } else {
-        result = await read("video", query);
-      }
+  document.addEventListener("pointerover",event=>{
+    const trigger=event.target.closest?.('[data-action="openVideo"]');
+    if(!trigger||trigger.contains(event.relatedTarget)||event.pointerType==="touch")return;
+    clearTimeout(videoIntentTimer);
+    const version=S.pageVersion;
+    videoIntentTimer=setTimeout(()=>{
+      if(version!==S.pageVersion||document.hidden||!trigger.isConnected||
+        navigator.connection?.saveData||S.videos.get(trigger.dataset.id)?.visibility!=="PUBLIC")return;
+      void warmPublicVideo(trigger.dataset.id).catch(()=>{});
+    },130);
+  });
+  document.addEventListener("pointerout",event=>{
+    const trigger=event.target.closest?.('[data-action="openVideo"]');
+    if(trigger&&!trigger.contains(event.relatedTarget))clearTimeout(videoIntentTimer);
+  });
 
-      if (version !== S.modalVersion) return;
-
-      const video = result.video || result;
-
-      if (!video?.video_id) {
-        throw new Error("영상을 찾을 수 없습니다.");
-      }
-
-      if (knownPublic && video.visibility === "PUBLIC" && S.memberToken) {
-        video.liked_by_me = cached.liked_by_me === true;
-      }
-
-      rememberVideos([video]);
-      S.videoId = str(video.video_id);
-
-      const ytId = youtubeId(video.youtube_url);
-      const external = safeUrl(video.external_url);
-      const youtube = safeUrl(video.youtube_url);
-
-      modalContent.innerHTML = `<div class="video-detail">
-        <div class="video-detail-header">
+  function videoDetailMarkup(video,checked) {
+    const ytId=checked?youtubeId(video.youtube_url):"";
+    const external=checked?safeUrl(video.external_url):"";
+    const youtube=checked?safeUrl(video.youtube_url):"";
+    return `        <div class="video-detail-header">
           <span class="eyebrow">${videoType(video).toUpperCase()}</span>
           <h2 class="video-detail-title">${esc(videoTitle(video))}</h2>
 
@@ -2365,6 +2351,8 @@
             ${visibilityIcon(video.visibility)}
           </div>
         </div>
+
+        ${!checked&&thumbnail(video)?`<div class="video-player"><img src="${esc(thumbnail(video))}" alt="" referrerpolicy="no-referrer"></div>`:""}
 
         ${ytId
           ? `<div class="video-player">
@@ -2404,29 +2392,60 @@
 
         <div class="video-detail-actions">
           ${S.readOnly ? "" : likeButton("video", video)}
-        </div>
+          ${checked?"":'<span role="status" class="muted small">재생 링크 확인 중…</span>'}
+        </div>`;
+  }
 
-        ${S.readOnly ? "" : `<section class="comments-section" id="commentsSection">
-          ${S.memberToken
-            ? `<details id="commentDetails" ${focusComment ? "open" : ""}><summary>댓글 보기 · 작성</summary><div id="commentBody"></div></details>`
-            : `<h3 class="comments-title">COMMENTS</h3>
-                <div class="comment-login-required">
-                  <p>댓글은 로그인 회원만 열람할 수 있습니다.</p>
-                  ${button("로그인", "login", "", "button-small")}
-                </div>`}
-        </section>`}
+  function mountVideoDetail(video,checked,focusComment) {
+    S.videoId=str(video.video_id);
+    modalContent.innerHTML=`<div class="video-detail"><div data-video-content>${videoDetailMarkup(video,checked)}</div>
+      ${S.readOnly?"":`<section class="comments-section" id="commentsSection">
+        <details id="commentDetails" ${focusComment?"open":""}>
+          <summary>${S.memberToken?"댓글 보기 · 작성":"댓글 보기"}</summary><div id="commentBody"></div>
+        </details></section>`}
       </div>`;
+    const detail=$("commentDetails");
+    if(!detail)return;
+    const open=()=>{
+      if(!detail.open||detail.dataset.loaded)return;
+      detail.dataset.loaded="pending";
+      $("commentBody").innerHTML=loading("댓글을 불러오는 중입니다.");
+      void loadComments(focusComment);
+    };
+    detail.addEventListener("toggle",open);
+    if(focusComment)open();
+  }
 
-      if (S.memberToken && !S.readOnly) {
-        const detail=$("commentDetails");
-        const open=async()=>{if(!detail.open||detail.dataset.loaded)return;detail.dataset.loaded="pending";$("commentBody").innerHTML=loading("댓글을 불러오는 중입니다.");await loadComments(focusComment);};
-        detail.addEventListener("toggle",open);
-        if(focusComment)await open();
+  async function openVideo(id, focusComment = "") {
+    clearTimeout(videoIntentTimer);
+    const cached=S.videos.get(str(id));
+    const knownPublic=cached?.visibility==="PUBLIC";
+    const version=showModal(knownPublic?"":loading());
+    if(knownPublic)mountVideoDetail(cached,false,focusComment);
+    try{
+      const query={video_id:id};
+      let result;
+      if(knownPublic){
+        try{
+          result=await warmPublicVideo(str(id));
+          publicVideoIntent=null;
+        }catch(error){
+          if(version!==S.modalVersion||!S.memberToken||error.message!=="영상을 찾을 수 없습니다.")throw error;
+          result=await read("video",query);
+        }
+      }else result=await read("video",query);
+      if(version!==S.modalVersion)return;
+      const video=result.video||result;
+      if(!video?.video_id)throw new Error("영상을 찾을 수 없습니다.");
+      if(knownPublic&&video.visibility==="PUBLIC"){
+        video.like_count=video.like_count??cached.like_count;
+        video.liked_by_me=S.memberToken&&cached.liked_by_me===true;
       }
-
-    } catch (error) {
-      modalError(error, version);
-    }
+      rememberVideos([video]);
+      const preview=modalContent.querySelector("[data-video-content]");
+      if(preview)preview.innerHTML=videoDetailMarkup(video,true);
+      else mountVideoDetail(video,true,focusComment);
+    }catch(error){modalError(error,version);}
   }
 
   /* ================================================
@@ -2516,7 +2535,7 @@
 
       ${deleted ? "" : `
         <div class="comment-actions">
-          ${likeButton("comment", comment)}
+          ${S.memberToken?likeButton("comment", comment):""}
 
           ${!reply && comment.can_reply
             ? button("답글", "replyComment", idAttr(comment.comment_id), "button-small button-ghost")
@@ -2601,11 +2620,16 @@
       if(panel.open&&!panel.dataset.loaded)void loadReplyDetails(panel,version,videoId);
     });
   }
+  function readVideoComments(query) {
+    if(S.memberToken)return member("getComments",query);
+    return api("publicComments",query,"public");
+  }
+
   async function loadReplyDetails(panel,version,videoId) {
     if(panel.dataset.loaded)return;
     panel.dataset.loaded="pending";const root=panel.querySelector(".comment-replies");root.innerHTML=loading();
     try{
-      const data=await member("getComments",{video_id:videoId,parent_id:panel.dataset.replyParent});
+      const data=await readVideoComments({video_id:videoId,parent_id:panel.dataset.replyParent});
       if(version!==S.modalVersion||videoId!==S.videoId||!panel.isConnected)return;
       const thread=list(data,"comments").find(c=>str(c.comment_id)===panel.dataset.replyParent);
       const original=S.comments.find(c=>str(c.comment_id)===panel.dataset.replyParent);
@@ -2634,14 +2658,14 @@
     const version = S.modalVersion;
     const videoId = S.videoId;
 
-    if (!S.memberToken || !videoId) return;
+    if (!videoId || S.readOnly) return;
 
     const draft = preserveDraft ? captureCommentDraft() : null;
     const openParents=Array.from($("commentBody")?.querySelectorAll("[data-reply-parent][open]")||[],el=>el.dataset.replyParent);
 
     try {
-      const data = await member("getComments", {
-        video_id: videoId, roots_only: !focusComment
+      const data = await readVideoComments({
+        video_id: videoId, roots_only: !focusComment?1:0
       });
 
       if (
@@ -2660,12 +2684,12 @@
           <span class="comment-count">${num(data.comment_count)}</span>
         </div>
 
-        ${composerHtml()}
+        ${S.memberToken?composerHtml():'<p class="muted small">로그인하면 댓글을 작성할 수 있습니다.</p>'}
 
         <div class="comment-list">
           ${S.comments.length
             ? S.comments.map(c => commentHtml(c)).join("")
-            : empty("첫 번째 댓글을 작성해보세요.")}
+            : empty(S.memberToken?"첫 번째 댓글을 작성해보세요.":"댓글이 없습니다.")}
         </div>`;
 
       $("commentDetails").dataset.loaded="yes";
@@ -4336,6 +4360,7 @@
           app.innerHTML = heading("업적 도감") + '<div id="publicGrowthBook"></div>';
           await GrowthView.publicCatalog($("publicGrowthBook"),metric=>api("publicGrowthRanks",{metric},"public"),()=>api("publicAchievementCatalog",{},"public"),{
             publicRead:(action,args)=>api(action,args,"public"),
+            ownership:S.memberToken?()=>member("growth",{section:"ownedPublic"}):null,
             personal:S.memberToken&&!S.readOnly?()=>member("growth",{section:"progress"}):null
           });
           break;
