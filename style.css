@@ -1027,6 +1027,7 @@ input[type="date"] {
 ================================================== */
 
 .home-hero,
+.home-preview,
 .monthly-hero {
   padding: 26px;
 
@@ -3639,6 +3640,7 @@ input[type="date"] {
   }
 
   .home-hero,
+  .home-preview,
   .monthly-hero {
     padding: 18px;
   }
@@ -4346,3 +4348,5 @@ input[type="date"] {
 .home-activity-profile .member-profile-name { font-size:.95em; }
 .home-activity-profile .status-mark[data-status="INCOMPLETE"] svg { width:23px; height:23px; }
 [data-public-entries] [data-unearned] > summary :is(img,.reward-symbol,strong) { opacity:.68; }
+
+.home-preview { min-height:180px; }

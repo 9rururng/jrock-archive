@@ -26,3 +26,5 @@ window.CONFIG = {
     // The normal API client also works when early startup is unavailable.
   }
 })();
+
+window.dispatchEvent(new Event("jrock-config-ready"));
