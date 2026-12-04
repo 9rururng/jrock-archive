@@ -331,14 +331,14 @@
   const readGenerations = new Map();
   let cacheGeneration = 0;
   const FIVE_MINUTES = 300000;
-  const publicTTL = {home:FIVE_MINUTES,yearly:600000,members:FIVE_MINUTES,publicGrowthRanks:FIVE_MINUTES,publicProfiles:600000,publicAchievementCatalog:3600000,videos:FIVE_MINUTES};
+  const publicTTL = {home:FIVE_MINUTES,yearly:600000,members:FIVE_MINUTES,publicGrowthRanks:FIVE_MINUTES,publicProfiles:600000,publicAchievementCatalog:3600000,publicCatalogStats:FIVE_MINUTES,publicCatalogHolders:FIVE_MINUTES,videos:FIVE_MINUTES};
   const privateTTL = {home:FIVE_MINUTES,yearly:600000,members:FIVE_MINUTES,myPage:FIVE_MINUTES,growth:FIVE_MINUTES,growthRanks:FIVE_MINUTES,myActivity:FIVE_MINUTES,videos:FIVE_MINUTES};
   const safeReads = new Set([...Object.keys(publicTTL),...Object.keys(privateTTL),"dataRevisions","video","member","getComments","comments","getVideoLike","getUnreadNotificationCount","getNotifications","sessionCheck","myAssignmentPeriods","searchMentionMembers"]);
   const adminReads = new Set(["adminSession","adminMembers","adminGetMembers","adminVideos","adminComments","adminGetComments","adminAuditHistory","adminGrowthPreview","adminActivityHistory","adminMemberHistory"]);
   // Do not invalidate rank data when an activity is written; the actual XP/award commit changes its revision.
   const videoDataReads = ["home","videos","yearly","member","myPage","growth","video"];
   const mutationReads = {
-    growthSave:["growth","publicProfiles"],
+    growthSave:["growth","publicProfiles","publicCatalogStats","publicCatalogHolders"],
     setVideoLike:["video","member","growth"],
     setCommentLike:["getComments","comments","growth"],
     addComment:["getComments","comments","growth"],
@@ -356,7 +356,7 @@
   };
   let revisionTracking=false, revisions=null, revisionTask=null, lastRevisionCheck=0, lastRevisionSuccess=0, revisionAgain=false;
   const revisionKeys=["data","videos","ranks","profiles","growth"];
-  const revisionReadActions=new Set(["home","members","yearly","myPage","growth","growthRanks","publicGrowthRanks","publicProfiles","videos"]);
+  const revisionReadActions=new Set(["home","members","yearly","myPage","growth","growthRanks","publicGrowthRanks","publicProfiles","publicCatalogStats","publicCatalogHolders","videos"]);
   const eventOnlyReads=new Set(["videos","growthRanks","publicGrowthRanks"]);
   function useCachedRead(entry,action){
     // Revision-aware cache never blocks a menu switch while a small version check is in flight.
@@ -388,6 +388,7 @@
       else if(changed.includes("data")){for(const key of videoIndexCache.keys())if(JSON.parse(key)[0]==="members"){videoIndexCache.delete(key);videoListingCache.delete(key);}}
       if(changed.includes("ranks"))for(const a of ["growthRanks","publicGrowthRanks","growth"])invalid.add(a);
       if(changed.includes("growth"))invalid.add("growth");
+      if(changed.some(key=>["data","ranks","profiles"].includes(key))){invalid.add("publicCatalogStats");invalid.add("publicCatalogHolders");}
       if(changed.includes("profiles")){invalid.add("publicProfiles");invalidateProfileRead();}
       if(invalid.size)invalidateReads([...invalid],!changed.includes("videos"));
       if(changed.includes("profiles"))scheduleProfiles();
@@ -408,7 +409,10 @@
     }else if(S.page==="mypage"){
       if(changed.includes("data")||changed.includes("videos"))void S.refreshMyPage?.("remoteData");
       else if(changed.includes("ranks")||changed.includes("growth"))void S.refreshMyGrowth?.();
-    }else if(S.page==="achievements"&&changed.includes("ranks"))window.GrowthView?.refreshPublicRanks?.();
+    }else if(S.page==="achievements"){
+      if(changed.includes("ranks"))window.GrowthView?.refreshPublicRanks?.();
+      if(changed.some(key=>["data","ranks","profiles"].includes(key)))window.GrowthView?.refreshCatalogStats?.();
+    }
   }
   const deferredRevisionRefresh=new Set();
   function flushRevisionRefresh(){if(!deferredRevisionRefresh.size||S.writing||dialog.open||S.revalidating)return;const changed=[...deferredRevisionRefresh];deferredRevisionRefresh.clear();onDataRevisionChanged(changed);}
@@ -723,6 +727,8 @@
   function acceptPublicProfile(row){
     if(!row||str(row.member_id)!==S.memberId)return false;
     const v={member_id:str(row.member_id),nickname:str(row.nickname),icon:validIcon(row.icon),frame:validFrame(row.frame),border:validBorder(row.border),title_name:str(row.title_name)};
+    invalidateProfileRead();
+    invalidateReads(["publicProfiles"]);
     profileById.set(v.member_id,v);
     const matches=[...profileById.values()].filter(x=>x.nickname===v.nickname);
     if(matches.length===1)profileByName.set(v.nickname,v);else profileByName.delete(v.nickname);
@@ -1372,7 +1378,7 @@
     const values = {
       summary: JSON.stringify([year,monthNumber,completed,total,rate,onTime,late,incomplete,paused]),
       members: JSON.stringify(members),
-      challenges: JSON.stringify([year,monthNumber,members]),
+      challenges: JSON.stringify([year,monthNumber,members.map(({practice_count,...member})=>member)]),
       videos: JSON.stringify(videos)
     };
     const changed = key => fresh || values[key] !== homeBlocks[key];
@@ -4298,7 +4304,10 @@
           break;
         case "achievements": {
           app.innerHTML = heading("업적 도감") + '<div id="publicGrowthBook"></div>';
-          await GrowthView.publicCatalog($("publicGrowthBook"),metric=>api("publicGrowthRanks",{metric},"public"),()=>api("publicAchievementCatalog",{},"public"));
+          await GrowthView.publicCatalog($("publicGrowthBook"),metric=>api("publicGrowthRanks",{metric},"public"),()=>api("publicAchievementCatalog",{},"public"),{
+            publicRead:(action,args)=>api(action,args,"public"),
+            personal:S.memberToken&&!S.readOnly?()=>member("growth",{section:"progress"}):null
+          });
           break;
         }
         case "yearly":

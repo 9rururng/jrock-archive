@@ -4332,3 +4332,10 @@ input[type="date"] {
 .growth-filters label[hidden]{display:none!important;}
 .page-skeleton{height:100px;margin:16px 0;background:#171717;border-radius:10px;}
 @media(max-width:600px){.my-month-grid,.collection-count-grid{gap:6px;}.reward-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;}.reward-card>summary{padding:10px 3px;min-height:96px;}.reward-card>summary>strong{font-size:11px;}.podium-slot .member-avatar{width:36px;height:36px;}.podium-slot-1 .member-avatar{width:48px;height:48px;}.podium-slot .member-profile-name{font-size:12px;}.podium-slot .member-profile-title{font-size:9px;}.basic-border-options{gap:4px;}.basic-border-options button{font-size:11px;}}
+
+
+[data-extra-controls] { display:contents; }
+[data-public-entries] .reward-card[open] { grid-column:span 2; }
+.catalog-extra { overflow-wrap:anywhere; }
+.catalog-extra [data-holders] { margin:0 4px 4px 0; }
+.catalog-extra ul { margin:6px 0; padding-left:18px; }
