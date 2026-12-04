@@ -343,19 +343,20 @@
   const FIVE_MINUTES = 300000;
   const publicTTL = {home:FIVE_MINUTES,yearly:600000,members:FIVE_MINUTES,publicGrowthRanks:FIVE_MINUTES,publicProfiles:600000,publicAchievementCatalog:3600000,publicCatalogStats:FIVE_MINUTES,publicCatalogHolders:FIVE_MINUTES,videos:FIVE_MINUTES};
   const privateTTL = {home:FIVE_MINUTES,yearly:600000,members:FIVE_MINUTES,myPage:FIVE_MINUTES,growth:FIVE_MINUTES,growthRanks:FIVE_MINUTES,myActivity:FIVE_MINUTES,videos:FIVE_MINUTES};
-  const safeReads = new Set([...Object.keys(publicTTL),...Object.keys(privateTTL),"dataRevisions","video","member","getComments","publicComments","comments","getVideoLike","getUnreadNotificationCount","getNotifications","sessionCheck","myAssignmentPeriods","searchMentionMembers"]);
+  const safeReads = new Set([...Object.keys(publicTTL),...Object.keys(privateTTL),"dataRevisions","video","videoThread","member","getComments","publicComments","comments","getVideoLike","getUnreadNotificationCount","getNotifications","sessionCheck","myAssignmentPeriods","searchMentionMembers"]);
   const adminReads = new Set(["adminSession","adminMembers","adminGetMembers","adminVideos","adminComments","adminGetComments","adminAuditHistory","adminGrowthPreview","adminActivityHistory","adminMemberHistory"]);
   // Do not invalidate rank data when an activity is written; the actual XP/award commit changes its revision.
-  const videoDataReads = ["home","videos","yearly","member","myPage","growth","video"];
+  const videoDataReads = ["home","videos","yearly","member","myPage","growth","video","videoThread","getComments","publicComments","comments"];
+  const appendVideoReads = ["home","videos","yearly","member","myPage","growth"];
   const mutationReads = {
     growthSave:["growth","publicProfiles","publicCatalogStats","publicCatalogHolders"],
-    setVideoLike:["video","member","growth"],
-    setCommentLike:["getComments","publicComments","comments","growth"],
-    addComment:["getComments","publicComments","comments","growth"],
-    updateComment:["getComments","publicComments","comments"],deleteComment:["getComments","publicComments","comments","growth"],
+    setVideoLike:["video","videoThread","member","growth"],
+    setCommentLike:["getComments","publicComments","comments","videoThread","growth"],
+    addComment:["getComments","publicComments","comments","videoThread","growth"],
+    updateComment:["getComments","publicComments","comments","videoThread"],deleteComment:["getComments","publicComments","comments","videoThread","growth"],
     readNotification:["getUnreadNotificationCount","getNotifications"],readAllNotifications:["getUnreadNotificationCount","getNotifications"],
     adminIssueInvite:[],adminIssueMemberInvite:[],adminResetPin:[],adminResetMemberPin:[],
-    addAssignment:videoDataReads,addPractice:videoDataReads,updateVideo:videoDataReads,deleteVideo:videoDataReads,saveChallenge:videoDataReads,
+    addAssignment:appendVideoReads,addPractice:appendVideoReads,updateVideo:videoDataReads,deleteVideo:videoDataReads,saveChallenge:videoDataReads,
     myPause:["home","yearly","myPage","growth","myActivity","members"],myResume:["home","yearly","myPage","growth","myActivity","members"],
     adminCreateMember:[...videoDataReads,"members","publicProfiles","growthRanks","publicGrowthRanks"],
     adminRenameMember:[...videoDataReads,"members","publicProfiles","growthRanks","publicGrowthRanks"],
@@ -364,7 +365,7 @@
     adminPauseMember:["home","yearly","members","myPage","growth"],adminResumeMember:["home","yearly","members","myPage","growth"],
     adminMoveAssignment:videoDataReads
   };
-  let revisionTracking=false, revisions=null, revisionTask=null, lastRevisionCheck=0, lastRevisionSuccess=0, revisionAgain=false;
+  let revisionTracking=false, revisions=null, revisionTask=null, revisionIncludesProfiles=false, lastRevisionCheck=0, lastRevisionSuccess=0, revisionAgain=false;
   const revisionKeys=["data","videos","ranks","profiles","growth"];
   const revisionReadActions=new Set(["home","members","yearly","myPage","growth","growthRanks","publicGrowthRanks","publicProfiles","publicCatalogStats","publicCatalogHolders","videos"]);
   const eventOnlyReads=new Set(["videos","growthRanks","publicGrowthRanks"]);
@@ -382,11 +383,14 @@
     if(!force&&Date.now()-lastRevisionCheck<FIVE_MINUTES)return Promise.resolve(null);
     const authVersion=S.authVersion;
     lastRevisionCheck=Date.now();
-    const task=api("dataRevisions",{},"public").then(next=>{
+    const includeProfiles=!revisions&&profileUntil<=Date.now();
+    const epoch=profileEpoch;
+    revisionIncludesProfiles=includeProfiles;
+    const task=api("dataRevisions",includeProfiles?{include_profiles:1}:{},"public").then(next=>{
       if(authVersion!==S.authVersion)return null;
       if(!next||!revisionKeys.every(k=>typeof next[k]==="string"&&next[k].length<=180))throw new Error("변경 버전 응답 오류");
-      const previous=revisions;revisions=next;revisionTracking=true;lastRevisionSuccess=Date.now();
-      if(!previous)return next;
+      const previous=revisions;revisions=Object.fromEntries(revisionKeys.map(k=>[k,next[k]]));revisionTracking=true;lastRevisionSuccess=Date.now();
+      if(!previous){if(includeProfiles&&epoch===profileEpoch)installPublicProfiles(next.profiles_data);return next;}
       const changed=revisionKeys.filter(k=>previous[k]!==next[k]);
       if(!changed.length){
         if(refresh&&S.page==="home"&&homeSnapshot&&!hasCachedRead("home"))void refreshHome().catch(()=>{});
@@ -394,7 +398,7 @@
       }
       const invalid=new Set();
       if(changed.includes("data"))for(const a of ["home","yearly","members","myPage","myActivity","member"])invalid.add(a);
-      if(changed.includes("videos")){for(const a of ["videos","home","myPage","yearly","member","video"])invalid.add(a);clearVideoIndex();}
+      if(changed.includes("videos")){for(const a of ["videos","home","myPage","yearly","member","video","videoThread"])invalid.add(a);clearVideoIndex();}
       else if(changed.includes("data")){for(const key of videoIndexCache.keys())if(JSON.parse(key)[0]==="members"){videoIndexCache.delete(key);videoListingCache.delete(key);}}
       if(changed.includes("ranks"))for(const a of ["growthRanks","publicGrowthRanks","growth"])invalid.add(a);
       if(changed.includes("growth"))invalid.add("growth");
@@ -405,7 +409,7 @@
       if(refresh)onDataRevisionChanged(changed);
       return next;
     }).catch(()=>{if(authVersion===S.authVersion)revisionTracking=false;return null;}).finally(()=>{
-      if(revisionTask===task){revisionTask=null;if(revisionAgain){revisionAgain=false;void checkDataRevisions(true,refresh);}}
+      if(revisionTask===task){revisionTask=null;revisionIncludesProfiles=false;if(revisionAgain){revisionAgain=false;void checkDataRevisions(true,refresh);}}
     });
     revisionTask=task;return task;
   }
@@ -489,11 +493,12 @@
       throw new Error("config.js의 API_URL을 확인해주세요.");
     }
 
+    if(action==="home")data={...data,include_members:1};
     const authVersion = S.authVersion;
     const useGet = mode === "public" || (mode === "read" && !S.memberToken);
 
     const token = mode === "admin"
-      ? S.adminToken
+      ? (S.adminToken || S.memberToken)
       : mode === "auth" || mode === "public"
         ? ""
         : S.memberToken;
@@ -563,7 +568,7 @@
       const message = result.message ||
         "요청을 처리하지 못했습니다.";
 
-      if (token && mode !== "auth" && isSessionError(message)) {
+      if (token && mode !== "auth" && (mode!=="admin"||S.adminToken) && isSessionError(message)) {
         expireSession(mode === "admin" ? "admin" : "member");
       }
 
@@ -600,7 +605,7 @@
     ownProfileIcon="";
     invalidateReads();
     homeBlocks={};homeRenderedVersion=-1;
-    pageState.clear(); renderedPage=""; revisions=null;revisionTracking=false;revisionTask=null;lastRevisionCheck=0;lastRevisionSuccess=0;revisionAgain=false;deferredRevisionRefresh.clear();
+    pageState.clear(); renderedPage=""; revisions=null;revisionTracking=false;revisionTask=null;revisionIncludesProfiles=false;lastRevisionCheck=0;lastRevisionSuccess=0;revisionAgain=false;deferredRevisionRefresh.clear();
     S.myOwnType="assignments";S.myCollectionTab="";
     S.authVersion++;
     S.pageVersion++;
@@ -721,17 +726,21 @@
       hydratedProfiles.set(node,{profile,name,html,ownIcon});
     });
   }
+  function installPublicProfiles(rows){
+    if(!Array.isArray(rows))return false;
+    const ids=new Map(), names=new Map(), duplicates=new Set();
+    for(const row of rows){if(!row?.member_id)continue;const v={member_id:str(row.member_id),nickname:str(row.nickname),icon:validIcon(row.icon),frame:validFrame(row.frame),border:validBorder(row.border),title_name:str(row.title_name)};ids.set(v.member_id,v);if(names.has(v.nickname))duplicates.add(v.nickname);else names.set(v.nickname,v);}
+    for(const name of duplicates)names.delete(name);
+    profileById=ids;profileByName=names;profileUntil=Date.now()+600000;hydrateProfiles();return true;
+  }
   function refreshPublicProfiles(force=false) {
     if(force){profileEpoch++;profileUntil=0;profileTask=null;invalidateReads(["publicProfiles"]);}
     if(profileUntil>Date.now() || (revisionTracking&&Date.now()-lastRevisionSuccess<2*FIVE_MINUTES&&profileUntil>0&&profileById.size)){hydrateProfiles();return Promise.resolve();}
     if(profileTask)return profileTask;
+    if(!force&&revisionIncludesProfiles&&revisionTask)return revisionTask.then(()=>refreshPublicProfiles());
     const epoch=profileEpoch;
     const task=api("publicProfiles",{},"public").then(rows=>{
-      if(epoch!==profileEpoch||!Array.isArray(rows))return;
-      const ids=new Map(), names=new Map(), duplicates=new Set();
-      for(const row of rows){if(!row?.member_id)continue;const v={member_id:str(row.member_id),nickname:str(row.nickname),icon:validIcon(row.icon),frame:validFrame(row.frame),border:validBorder(row.border),title_name:str(row.title_name)};ids.set(v.member_id,v);if(names.has(v.nickname))duplicates.add(v.nickname);else names.set(v.nickname,v);}
-      for(const name of duplicates)names.delete(name);
-      profileById=ids;profileByName=names;profileUntil=Date.now()+600000;hydrateProfiles();
+      if(epoch===profileEpoch)installPublicProfiles(rows);
     }).catch(()=>{if(epoch===profileEpoch)profileUntil=Date.now()+5000;}).finally(()=>{if(profileTask===task)profileTask=null;});
     profileTask=task;return task;
   }
@@ -1612,8 +1621,11 @@
     if(useCachedRead(cached,action))return cached.request;
     if(cached){videoIndexCache.delete(key);videoListingCache.delete(key);}
     if (videoIndexCache.size >= 64) { const oldest=videoIndexCache.keys().next().value; videoIndexCache.delete(oldest); videoListingCache.delete(oldest); }
-    const request = read(action, Object.fromEntries(videoFilterEntries(filters))).then(result=>{
-      if(videoIndexCache.get(key)?.request===request)videoIndexCache.get(key).ready=true;
+    const query=Object.fromEntries(videoFilterEntries(filters));
+    if(action==="videos"&&String(query.paged)==="1"&&!query.cursor&&!videoIndexReadyForMembers())query.include_members=1;
+    // Sort the final parameters as config.js does for the early request.
+    const request = read(action, Object.fromEntries(videoFilterEntries(query))).then(result=>{
+      if(videoIndexCache.get(key)?.request===request){videoIndexCache.get(key).ready=true;if(action==="videos")seedMemberFilter(result?.filter_members);}
       return result;
     }).catch(error => {
       if (videoIndexCache.get(key)?.request === request) videoIndexCache.delete(key);
@@ -1623,7 +1635,13 @@
     return request;
   }
 
+  function videoIndexReadyForMembers(){return useCachedRead(videoIndexCache.get(videoIndexKey("members",{})),"members");}
+  function seedMemberFilter(rows){
+    if(!Array.isArray(rows)||videoIndexReadyForMembers())return;
+    videoIndexCache.set(videoIndexKey("members",{}),{request:Promise.resolve(rows),ready:true,until:Date.now()+FIVE_MINUTES});
+  }
   function seedVideoPageFromHome(data) {
+    seedMemberFilter(data.filter_members);
     const {video_paging:paging,recent_videos:videos}=data;
     if(!Array.isArray(videos)||!Number.isInteger(paging?.total)||paging.total<videos.length||
       typeof paging.next_cursor!=="string"||videos.length!==Math.min(12,paging.total)||
@@ -1651,6 +1669,9 @@
   function prefetchVideoFromHome(version) {
     afterPrimaryPaint(()=>{
       if(version!==S.pageVersion||S.page!=="home"||document.hidden||dialog.open||S.writing)return;
+      // HOME already supplies the unfiltered first page. Do not execute a
+      // remembered search/filter in the background before the user enters VIDEO.
+      if(videoFilters.q||videoFilters.type||videoFilters.year||videoFilters.month||videoFilters.member_id)return;
       void readVideoIndex("videos",videoFilters).catch(()=>{});
     });
   }
@@ -1730,7 +1751,7 @@
       const videos = list(result, "videos").map(v=>({...v,_compactList:filters.compact===1&&!Array.isArray(result)}));
       const pageSize = 12;
       const listing = videoListingCache.get(key) || {
-        videos:videos.slice(0,pageSize), shown:pageSize, cursor:result?.next_cursor
+        videos:videos.slice(0,pageSize), shown:pageSize, cursor:result?.next_cursor, total:Number.isInteger(result?.total)?result.total:videos.length
       };
       videoListingCache.set(key,listing);
       S.videos.clear();
@@ -1743,9 +1764,9 @@
         more.textContent = "영상 더 보기";
         const prefetchNext = () => {
           const cursor=listing.cursor;
-          if(!cursor||filters.q||navigator.connection?.saveData)return;
+          if(!cursor||navigator.connection?.saveData||["slow-2g","2g"].includes(navigator.connection?.effectiveType))return;
           const prefetch=()=>{
-            if(current()&&videoListingCache.get(key)===listing&&listing.cursor===cursor){
+            if(current()&&!document.hidden&&!S.writing&&videoListingCache.get(key)===listing&&listing.cursor===cursor){
               void readVideoIndex("videos",{...filters,cursor}).catch(()=>{});
             }
           };
@@ -1761,7 +1782,8 @@
             const items = page ? list(page,"videos").map(v=>({...v,_compactList:filters.compact===1&&!Array.isArray(page)})) : videos.slice(listing.shown,listing.shown+pageSize);
             listing.cursor = page?.next_cursor;
             listing.shown += items.length;
-            const newItems = items.filter(video => !S.videos.has(str(video.video_id)));
+            const shownIds=new Set(listing.videos.map(video=>str(video.video_id)));
+            const newItems=items.filter(video=>{const id=str(video.video_id);if(shownIds.has(id))return false;shownIds.add(id);return true;});
             listing.videos.push(...newItems);
             rememberVideos(newItems);
             perfPhase("video:more:html:start");
@@ -1805,6 +1827,13 @@
         str(video.member_id)===query.member_id&&videoType(video)==="practice"&&
         num(video.year)===num(query.year)&&num(video.month)===num(query.month));
       if(count>0&&new Set(matching.map(video=>str(video.video_id))).size===count)cached=matching;
+    }
+    if(!cached){
+      // A completed exact filtered list is reusable for either assignment or practice.
+      const filters={...query,paged:1,compact:1};
+      const key=videoIndexKey("videos",filters);
+      const listing=videoListingCache.get(key);
+      if(listing&&!listing.cursor&&listing.videos.length===listing.total&&videoIndexReady(filters))cached=listing.videos;
     }
     const version=showModal(modalTitle(title)+(cached?videoGrid(cached):hasCachedRead("videos",query)?"":loading()));
     try {
@@ -1977,9 +2006,12 @@
     const version = showModal(loading());
 
     try {
-      const result = await read("member", {
-        member_id: id, year
-      });
+      // YEARLY has the exact same public annual statistics, without the
+      // protected video list. Reuse only a currently valid, same-session read.
+      const yearlyKey=readKey("yearly",{year:num(year)},"read");
+      const yearlyEntry=publicReads.get(yearlyKey);
+      const annual=useCachedRead(yearlyEntry,"yearly")?list(yearlyEntry.data,"members").find(m=>str(m.member_id)===str(id)):null;
+      const result = annual ? cloneReadData(annual) : await read("member", {member_id:id,year});
 
       if (version !== S.modalVersion) return;
 
@@ -2008,9 +2040,26 @@
 
         memberYearHtml(data) +
 
-        `<details class="modal-section" id="memberVideos"><summary>영상 ${videos.length}개</summary><div></div></details>`;
+        `<details class="modal-section" id="memberVideos"><summary>${annual?"영상 보기":`영상 ${videos.length}개`}</summary><div></div></details>`;
       const detail=$('memberVideos');
-      detail.addEventListener('toggle',()=>{if(detail.open&&!detail.dataset.loaded){detail.querySelector('div').innerHTML=videoGrid(videos);detail.dataset.loaded='yes';}});
+      const fill=async()=>{
+        if(!detail.open||detail.dataset.loaded)return;
+        detail.dataset.loaded="pending";
+        const body=detail.querySelector('div');
+        try{
+          let items=videos;
+          if(annual){
+            body.innerHTML=loading();
+            const latest=await read("member",{member_id:id,year});
+            if(version!==S.modalVersion||!detail.isConnected)return;
+            items=arr(latest.videos||latest.yearly?.videos);
+            rememberVideos(items);
+            detail.querySelector('summary').textContent=`영상 ${items.length}개`;
+          }
+          body.innerHTML=videoGrid(items);detail.dataset.loaded="yes";
+        }catch(error){if(version===S.modalVersion&&detail.isConnected){delete detail.dataset.loaded;body.innerHTML=errorHtml(error);}}
+      };
+      detail.addEventListener('toggle',()=>void fill());
     } catch (error) {
       modalError(error, version);
     }
@@ -2063,6 +2112,15 @@
     }catch(error){if(version===S.modalVersion)modalError(error,version);}
   }
 
+  const myPageSummaryQuery=()=>({year:S.year,section:"summary",activity_summary:true});
+  function warmMyPageSummary(event) {
+    if(!S.memberToken||S.readOnly||S.writing||S.revalidating||document.hidden||navigator.connection?.saveData||
+      ["slow-2g","2g"].includes(navigator.connection?.effectiveType)||S.page==="mypage")return;
+    const link=event.target.closest?.('[data-page="mypage"]');
+    if(!link)return;
+    void member("myPage",myPageSummaryQuery()).catch(()=>{});
+  }
+
   async function myPage(version) {
     if (!S.memberToken) {
       app.innerHTML = heading("MY PAGE") + `<div class="login-required">${icon("lock",28)}<p>로그인 후 이용할 수 있습니다.</p>${button("LOGIN","login","","button-primary")}</div>`;
@@ -2071,7 +2129,7 @@
     const authVersion=S.authVersion;
     const active=()=>version===S.pageVersion&&authVersion===S.authVersion&&S.page==="mypage";
     // Lightweight summary first; expensive growth detail and video list never block it.
-    const data=await member("myPage",{year:S.year,section:"summary",activity_summary:true});
+    const data=await member("myPage",myPageSummaryQuery());
     if(!active())return;
     let current=data,canSubmit=false,canReadRank=false,ownType=S.myOwnType||"assignments",summaryRefreshVersion=0;
     let growthSummary=null,rankPromiseVersion=0;
@@ -2102,7 +2160,7 @@
       const challenge=next.current_challenge||null;
       S.periods=periods.map(p=>({...p,challenge:p.challenge||(periodKey(p)===today().slice(0,7)?challenge:null)}));
       const headerProfile=memberProfile(profile.member_id||S.memberId,profile.nickname||S.nickname,"lg");
-      $("myProfileHeader").innerHTML=`<div class="profile-info">${S.readOnly?headerProfile:`<button class="profile-edit-trigger" type="button" data-action="quickProfile" aria-label="프로필 빠른 변경">${headerProfile}<span class="small muted">프로필 변경</span></button>`}${activityBadge(activity)}</div>${S.readOnly?"":`<div class="my-profile-actions">${button("프로필 관리","profileManage","","button-outline")}${button("회원 관리","accountManage","","button-outline")}</div>`}`;
+      $("myProfileHeader").innerHTML=`<div class="profile-info">${S.readOnly?headerProfile:`<button class="profile-edit-trigger" type="button" data-action="quickProfile" aria-label="프로필 빠른 변경">${headerProfile}<span class="small muted">프로필 변경</span></button>`}${activityBadge(activity)}</div>${S.readOnly?"":`<div class="my-profile-actions">${button("프로필 관리","profileManage","","button-outline")}${button("회원 관리","accountManage","","button-outline")}${next.member_admin===true?button("관리자 메뉴","goAdmin","","button-outline"):""}</div>`}`;
       const monthly=next.activity_summary;
       const statusNames={ON_TIME:"완료",LATE:"지각",INCOMPLETE:"미완료",PAUSED:"휴식",REVIEW:"확인 필요",UNKNOWN:"확인 필요"};
       $("myMonthlyActivityBody").innerHTML=`<div class="my-month-grid"><div><span>과제 제출</span><strong>${monthly?esc(statusNames[monthly.assignment_status]||"—"):"—"}</strong></div><div><span>연습 영상</span><strong>${monthly?num(monthly.practice_count)+"개":"—"}</strong></div><div><span>활동일</span><strong>${monthly?num(monthly.activity_days)+"일":"—"}</strong></div></div>`;
@@ -2172,9 +2230,6 @@
       const videoKind=type==="practice"?"practice":"assignment";
       return items.filter(video=>videoType(video)===videoKind);
     }
-    afterPrimaryPaint(()=>{
-      if(active()&&!document.hidden&&!dialog.open&&!S.writing&&!S.revalidating)void fetchOwn().catch(()=>{});
-    });
     for(const panel of app.querySelectorAll("[data-my-lazy]")){
       const kind=panel.dataset.myLazy,root=panel.querySelector("[data-my-content]");
       let loadVersion=0;
@@ -2206,6 +2261,15 @@
         }catch(error){if(currentRequest()){root.innerHTML=`<p class="notice error">${esc(error.message)}</p><button type="button" class="button" data-retry-detail>다시 시도</button>`;root.querySelector("[data-retry-detail]").onclick=()=>void run(true);delete panel.dataset.loaded;}}
       };
       loaders.set(kind,{panel,run,invalidate:()=>{loadVersion++;delete panel.dataset.loaded;}});
+      if(kind==="videos"||kind==="calendar"){
+        const summary=panel.querySelector("summary");
+        const warm=()=>{
+          if(!active()||panel.open||S.writing||S.revalidating||navigator.connection?.saveData)return;
+          void fetchOwn().catch(()=>{});
+        };
+        summary.addEventListener("pointerdown",warm,{passive:true});
+        summary.addEventListener("focusin",warm);
+      }
       panel.addEventListener("toggle",()=>{if(panel.open){for(const other of app.querySelectorAll(".mypage-p0 > details[open]"))if(other!==panel)other.open=false;}void run();});
     }
     S.selectOwnVideoType=type=>{
@@ -2395,30 +2459,26 @@
      14. VIDEO DETAIL
   ================================================ */
 
-  let publicVideoIntent=null, videoIntentTimer=null;
+  let publicVideoIntent=null;
   function warmPublicVideo(id) {
     const version=S.authVersion, generation=readGenerations.get("video")||0;
     const current=publicVideoIntent;
     if(current?.id===id&&current.version===version&&current.generation===generation&&Date.now()-current.started<2000)return current.promise;
     const promise=api("video",{video_id:id,compact:1},"public");
-    publicVideoIntent={id,version,generation,started:Date.now(),promise};
+    const intent={id,version,generation,started:Date.now(),promise};
+    publicVideoIntent=intent;
+    void promise.then(()=>{if(publicVideoIntent===intent)publicVideoIntent=null;},()=>{if(publicVideoIntent===intent)publicVideoIntent=null;});
     return promise;
   }
 
-  document.addEventListener("pointerover",event=>{
+  // Do not start a GAS execution merely because the pointer crosses a card.
+  // A primary mouse press is a stronger signal; the subsequent click shares
+  // its in-flight verification. Touch/keyboard open normally on click.
+  document.addEventListener("pointerdown",event=>{
     const trigger=event.target.closest?.('[data-action="openVideo"]');
-    if(!trigger||trigger.contains(event.relatedTarget)||event.pointerType==="touch")return;
-    clearTimeout(videoIntentTimer);
-    const version=S.pageVersion;
-    videoIntentTimer=setTimeout(()=>{
-      if(version!==S.pageVersion||document.hidden||!trigger.isConnected||
-        navigator.connection?.saveData||S.videos.get(trigger.dataset.id)?.visibility!=="PUBLIC")return;
-      void warmPublicVideo(trigger.dataset.id).catch(()=>{});
-    },130);
-  });
-  document.addEventListener("pointerout",event=>{
-    const trigger=event.target.closest?.('[data-action="openVideo"]');
-    if(trigger&&!trigger.contains(event.relatedTarget))clearTimeout(videoIntentTimer);
+    if(!trigger||event.button!==0||event.pointerType!=="mouse"||document.hidden||
+       navigator.connection?.saveData||S.videos.get(trigger.dataset.id)?.visibility!=="PUBLIC")return;
+    void warmPublicVideo(trigger.dataset.id).catch(()=>{});
   });
 
   function videoDetailMarkup(video,checked) {
@@ -2505,11 +2565,11 @@
   }
 
   async function openVideo(id, focusComment = "") {
-    clearTimeout(videoIntentTimer);
     const cached=S.videos.get(str(id));
     const knownPublic=cached?.visibility==="PUBLIC";
     const commentFirst=Boolean(focusComment)&&!S.readOnly;
     const version=showModal(knownPublic||commentFirst?"":loading());
+    const videoGeneration=readGenerations.get("video")||0;
     if(knownPublic||commentFirst)mountVideoDetail(id,knownPublic?cached:null,focusComment);
     try{
       const query={video_id:id};
@@ -2524,6 +2584,7 @@
         }
       }else result=await read("video",query);
       if(version!==S.modalVersion)return;
+      if(videoGeneration!==(readGenerations.get("video")||0))throw new Error("영상 정보가 변경되었습니다. 다시 열어주세요.");
       const video=result.video||result;
       if(!video?.video_id)throw new Error("영상을 찾을 수 없습니다.");
       if(knownPublic&&video.visibility==="PUBLIC"){
@@ -2709,7 +2770,7 @@
     });
   }
   function commentListQuery(videoId,focusComment) {
-    return {video_id:videoId,roots_only:focusComment?0:1};
+    return {video_id:videoId,roots_only:focusComment?0:1, ...(!focusComment?{bundle_replies:1}:{})};
   }
 
   function readVideoComments(query) {
@@ -2720,9 +2781,11 @@
   async function loadReplyDetails(panel,version,videoId) {
     if(panel.dataset.loaded)return;
     panel.dataset.loaded="pending";const root=panel.querySelector(".comment-replies");root.innerHTML=loading();
+    const generation=readGenerations.get(S.memberToken?"getComments":"publicComments")||0;
     try{
       const data=await readVideoComments({video_id:videoId,parent_id:panel.dataset.replyParent});
       if(version!==S.modalVersion||videoId!==S.videoId||!panel.isConnected)return;
+      if(generation!==(readGenerations.get(S.memberToken?"getComments":"publicComments")||0)){delete panel.dataset.loaded;void loadReplyDetails(panel,version,videoId);return;}
       const thread=list(data,"comments").find(c=>str(c.comment_id)===panel.dataset.replyParent);
       const original=S.comments.find(c=>str(c.comment_id)===panel.dataset.replyParent);
       if(original)original.replies=arr(thread?.replies);
@@ -2752,6 +2815,7 @@
 
     if (!videoId || S.readOnly) return;
 
+    const generation=readGenerations.get(S.memberToken?"getComments":"publicComments")||0;
     const draft = preserveDraft ? captureCommentDraft() : null;
     const openParents=Array.from($("commentBody")?.querySelectorAll("[data-reply-parent][open]")||[],el=>el.dataset.replyParent);
 
@@ -2763,6 +2827,7 @@
         videoId !== S.videoId
       ) return;
 
+      if(generation!==(readGenerations.get(S.memberToken?"getComments":"publicComments")||0)){const details=$("commentDetails");if(details)delete details.dataset.loaded;return;}
       S.comments = list(data, "comments");
 
       const target = $("commentBody");
@@ -2930,6 +2995,7 @@
       mentioned_member_ids: mentionedIds
     };
 
+    const creating=!S.editId;
     const parentToRefresh=S.editId?(findComment(S.editId)?.parent_id||S.editId):S.replyId;
     const reopen=Boolean(S.replyId||findComment(S.editId)?.parent_id);
     let result;
@@ -2953,7 +3019,25 @@
 
     if($("commentInput"))$("commentInput").value="";
     updateComposer();
-    try{if(parentToRefresh)await refreshCommentThread(parentToRefresh,reopen);else await loadComments();}
+    try{
+      const saved=result?.comment;
+      const target=$("commentBody");
+      const root=target?.querySelector(".comment-list");
+      const parent=parentToRefresh?S.comments.find(c=>str(c.comment_id)===str(parentToRefresh)):null;
+      const article=parent?Array.from(root?.children||[]).find(el=>el.dataset.commentId===str(parent.comment_id)):null;
+      const completeParent=parent&&num(parent.reply_count)===arr(parent.replies).length;
+      const canPatch=creating&&saved&&str(saved.video_id)===videoId&&str(saved.comment_id)===str(result.comment_id)&&root&&Number.isInteger(result.comment_count)&&result.comment_count===num(target.querySelector(".comment-count")?.textContent)+1&&(!parentToRefresh||(completeParent&&article));
+      if(canPatch){
+        if(parent){
+          parent.replies=[...arr(parent.replies),saved];parent.reply_count=parent.replies.length;
+          const wrapper=document.createElement("div");wrapper.innerHTML=commentHtml(parent,false,true);const replacement=wrapper.firstElementChild;article.replaceWith(replacement);bindReplyDetails(replacement,version,videoId);
+        }else{
+          if(!S.comments.length)root.innerHTML="";
+          S.comments.push(saved);root.insertAdjacentHTML("beforeend",commentHtml(saved));
+        }
+        const count=target.querySelector(".comment-count");if(count)count.textContent=result.comment_count;
+      }else if(parentToRefresh)await refreshCommentThread(parentToRefresh,reopen);else await loadComments();
+    }
     catch(error){toast("댓글 저장 완료 · 목록 갱신 실패: "+error.message,"error");}
 
     if (result?.community_sync === false) {
@@ -3356,20 +3440,28 @@
       </div>`;
   }
 
+  let delegatedAdminView=false;
   async function adminPage(version) {
-    if (!S.adminToken) {
+    if (!S.adminToken&&(!S.memberToken||S.readOnly)) {
       app.innerHTML = adminLoginHtml();
       return;
     }
 
-    await admin("adminSession");
-
-    if (version !== S.pageVersion) return;
+    let access;
+    try{access=await admin("adminSession");}
+    catch(error){
+      if(version===S.pageVersion&&!S.adminToken)app.innerHTML=adminLoginHtml();
+      else if(version===S.pageVersion)throw error;
+      return;
+    }
+    if(version!==S.pageVersion)return;
+    delegatedAdminView=access.delegated===true;
+    if(delegatedAdminView&&S.adminTab==="growth")S.adminTab="members";
 
     app.innerHTML = heading(
       "ADMIN",
       SITE_NAME + " 관리",
-      button("LOGOUT", "adminLogout", "", "button-small")
+      access.delegated?button("별도 관리자 로그인","ownerAdminLogin","","button-small"):button("LOGOUT","adminLogout","","button-small")
     ) +
 
     `<div class="admin-tabs">
@@ -3379,14 +3471,14 @@
         ["comments","댓글 관리"],
         ["audit","작업 이력"],
         ["growth","성장 집계 검사"]
-      ].map(([key,label]) =>
+      ].filter(([key])=>!delegatedAdminView||key!=="growth").map(([key,label]) =>
         button(label, "adminTab",
           `data-tab="${key}"`,
           S.adminTab === key ? "button-primary" : ""
         )
       ).join("")}
 
-      ${button("캐시 초기화", "adminClearCache", "", "button-outline")}
+      ${delegatedAdminView?"":button("캐시 초기화", "adminClearCache", "", "button-outline")}
     </div>
 
     <div id="adminContent">${loading()}</div>`;
@@ -3465,7 +3557,7 @@
   function adminMembersHtml() {
     return `<div class="section-header">
       <h2 class="section-title">MEMBERS</h2>
-      ${button("회원 추가", "adminCreateMember", "", "button-primary")}
+      ${delegatedAdminView?"":button("회원 추가", "adminCreateMember", "", "button-primary")}
     </div>
 
     <div class="table-scroll">
@@ -3497,16 +3589,16 @@
                   ${button("닉네임 수정", "adminRenameMember", attr)}
 
                   ${withdrawn
-                    ? button("재가입", "adminRejoinMember", attr) + button("열람용 PIN 재설정", "adminResetPin", attr) +
-                      (account === "PENDING_WITHDRAWN" ? button("초대코드", "adminIssueInvite", attr) : "")
+                    ? (delegatedAdminView?"":button("재가입", "adminRejoinMember", attr) + button("열람용 PIN 재설정", "adminResetPin", attr) +
+                      (account === "PENDING_WITHDRAWN" ? button("초대코드", "adminIssueInvite", attr) : ""))
                     : `
-                      ${button("PIN 초기화", "adminResetPin", attr)}
-                      ${account === "PENDING"
+                      ${delegatedAdminView?"":button("PIN 초기화", "adminResetPin", attr)}
+                      ${!delegatedAdminView&&account === "PENDING"
                         ? button("초대코드", "adminIssueInvite", attr)
                         : ""}
                       ${button("휴식", "adminPauseMember", attr)}
                       ${button("복귀", "adminResumeMember", attr)}
-                      ${button("탈퇴", "adminWithdrawMember", attr, "button-danger")}
+                      ${delegatedAdminView?"":button("탈퇴", "adminWithdrawMember", attr, "button-danger")}
                     `}
 
                   ${button("이력", "adminActivityHistory", attr)}
@@ -4119,6 +4211,9 @@
       case "openVideo":
         return openVideo(id);
 
+      case "goAdmin":
+        return navigate("admin");
+
       case "homeArchive":
         return openHomeArchive();
 
@@ -4205,6 +4300,10 @@
         await member("readAllNotifications");
         setUnread(0);
         return openNotifications();
+
+      case "ownerAdminLogin":
+        app.innerHTML=adminLoginHtml();
+        return;
 
       case "adminLogout":
         try {
@@ -4524,7 +4623,7 @@
         await member("sessionCheck");
         perfPhase("session:resume:end");
       }
-      if (S.adminToken && page === "admin") await admin("adminSession");
+      if ((S.adminToken||S.memberToken) && page === "admin"){try{await admin("adminSession");}catch(error){if(S.adminToken)throw error;await render();}}
       if (authVersion === S.authVersion && pageVersion === S.pageVersion) { pollNotifications(); scheduleProfiles();void checkDataRevisions(); }
     } catch (error) {
       if (authVersion === S.authVersion && pageVersion === S.pageVersion) {
@@ -4735,15 +4834,19 @@
     }
 
     consumeInviteFragment();
+    document.addEventListener("pointerdown",warmMyPageSummary,{passive:true});
+    document.addEventListener("focusin",warmMyPageSummary);
     renderHeader();
-    void render().then(pollNotifications);
-    void checkDataRevisions();
+    void render().then(()=>{
+      void checkDataRevisions();
+      pollNotifications();
+      scheduleProfiles();
+    });
     if(typeof MutationObserver!=="undefined"){
       new MutationObserver(records=>{
         if(records.some(r=>Array.from(r.addedNodes).some(n=>n.nodeType===1&&(n.matches?.("[data-member-profile]")||n.querySelector?.("[data-member-profile]")))))scheduleProfiles();
       }).observe(document.body,{childList:true,subtree:true});
     }
-    scheduleProfiles();
     window.addEventListener("jrock-growth-saved",event=>{if(event.detail?.profile_changed&&!acceptPublicProfile(event.detail.public_profile,event.detail.profile?.icon))void refreshPublicProfiles(true);});
   }
 
