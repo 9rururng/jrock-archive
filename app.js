@@ -726,7 +726,9 @@
     profileById.set(v.member_id,v);
     const matches=[...profileById.values()].filter(x=>x.nickname===v.nickname);
     if(matches.length===1)profileByName.set(v.nickname,v);else profileByName.delete(v.nickname);
-    hydrateProfiles();return true;
+    hydrateProfiles();
+    scheduleProfiles();
+    return true;
   }
   window.MemberProfileView={render:memberProfile,avatar:profileAvatar,refresh:()=>refreshPublicProfiles(true),schedule:scheduleProfiles};
   function renderHeader() {
