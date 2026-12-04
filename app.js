@@ -494,7 +494,8 @@
         }
       });
 
-      response = await fetch(url.href, {
+      const entry = !S.memberToken && window.CONFIG.takeEntryResponse?.(url.href);
+      response = (entry ? await entry : null) || await fetch(url.href, {
         signal,
         method: "GET",
         cache: "no-store",
@@ -889,7 +890,7 @@
     </form>`;
   }
 
-  function visibilityField(value = "MEMBERS") {
+  function visibilityField(value = "PUBLIC") {
     return selectField("영상 공개 범위", "visibility", [
       { value: "MEMBERS", label: "회원 공개" },
       { value: "PUBLIC", label: "전체 공개" }
@@ -1335,7 +1336,7 @@
 
       <section class="panel" data-home-block="members">
         <details id="homeMembers" ${S.homeMembersOpen ? "open" : ""}>
-        <summary class="home-members-summary">MEMBERS <span class="muted small">멤버 현황판</span></summary>
+        <summary class="home-members-summary">MEMBERS <span class="muted small">과제 현황</span></summary>
         <div id="homeMembersBody"></div>
         </details>
       </section>
@@ -1494,12 +1495,33 @@
     if(useCachedRead(cached,action))return cached.request;
     if(cached){videoIndexCache.delete(key);videoListingCache.delete(key);}
     if (videoIndexCache.size >= 64) { const oldest=videoIndexCache.keys().next().value; videoIndexCache.delete(oldest); videoListingCache.delete(oldest); }
-    const request = read(action, Object.fromEntries(videoFilterEntries(filters))).catch(error => {
+    const request = read(action, Object.fromEntries(videoFilterEntries(filters))).then(result=>{
+      if(videoIndexCache.get(key)?.request===request)videoIndexCache.get(key).ready=true;
+      return result;
+    }).catch(error => {
       if (videoIndexCache.get(key)?.request === request) videoIndexCache.delete(key);
       throw error;
     });
     videoIndexCache.set(key, {request,until:Date.now()+FIVE_MINUTES});
     return request;
+  }
+
+  function videoIndexReady(filters) {
+    const entry=videoIndexCache.get(videoIndexKey("videos",filters));
+    return entry?.ready && useCachedRead(entry,"videos");
+  }
+
+  function prefetchVideoFromHome(version) {
+    const connection=navigator.connection;
+    if(connection?.saveData||["slow-2g","2g"].includes(connection?.effectiveType))return;
+    setTimeout(()=>{
+      const run=()=>{
+        if(version!==S.pageVersion||S.page!=="home"||document.hidden||dialog.open||S.writing)return;
+        void readVideoIndex("videos",videoFilters).catch(()=>{});
+      };
+      if(typeof requestIdleCallback==="function")requestIdleCallback(run);
+      else run();
+    },600);
   }
 
   async function videoPage(version) {
@@ -1533,7 +1555,7 @@
       </div>
 
       <p class="result-count" id="videoCount"></p>
-      <div id="videoResults">${useCachedRead(videoIndexCache.get(videoIndexKey("videos",videoFilters)),"videos")?"":loading()}</div>
+      <div id="videoResults">${videoIndexReady(videoFilters)?"":loading()}</div>
     `;
 
     $("filterType").value = videoFilters.type || "";
@@ -1570,7 +1592,7 @@
       };
       videoFilters = filters;
       const key = videoIndexKey("videos",filters);
-      if(!useCachedRead(videoIndexCache.get(key),"videos")) target.innerHTML=loading();
+      if(!videoIndexReady(filters)) target.innerHTML=loading();
       const result = await readVideoIndex("videos", filters);
       const current = () => version === S.filterVersion && pageVersion === S.pageVersion;
       if (!current()) return;
@@ -1926,7 +1948,7 @@
         <div id="myQuickActions" class="my-quick-actions"></div>
         <section class="panel" id="myMonthlyActivity"><h2>이달의 활동</h2><div id="myMonthlyActivityBody"></div></section>
         <details class="panel my-current-song my-accordion" id="myCurrentSong"><summary>현재 연습곡</summary><div id="myCurrentSongBody"></div></details>
-        <details class="panel" data-my-lazy="videos"><summary>내 영상</summary><div class="button-group my-video-tabs" role="group" aria-label="내 영상 종류">${button("과제","ownVideoType",'data-type="assignments" aria-pressed="true"')}${button("연습","ownVideoType",'data-type="practice" aria-pressed="false"')}${button("전체","ownVideoType",'data-type="all" aria-pressed="false"')}</div><div data-my-content></div></details>
+        <details class="panel" data-my-lazy="videos"><summary>내 영상 관리</summary><div class="button-group my-video-tabs" role="group" aria-label="내 영상 종류">${button("과제","ownVideoType",'data-type="assignments" aria-pressed="true"')}${button("연습","ownVideoType",'data-type="practice" aria-pressed="false"')}${button("전체","ownVideoType",'data-type="all" aria-pressed="false"')}</div><div data-my-content></div></details>
         <section class="panel my-collection" id="myCollection"><h2>나의 컬렉션</h2><p class="muted small">내가 획득한 보상 · 개수를 눌러 펼치기</p><div id="myCollectionBody"></div></section>
         <details class="panel" data-my-lazy="calendar"><summary>활동 달력</summary><div id="growthCalendar" data-my-content></div></details>
         <details class="panel" data-my-lazy="yearly"><summary>연간 활동 기록</summary><div data-my-content></div></details>
@@ -4210,7 +4232,7 @@
   function routeCached(page){
     if(page==="home")return Boolean(homeSnapshot)||hasCachedRead("home");
     if(page==="yearly")return hasCachedRead("yearly",{year:S.year});
-    if(page==="video")return useCachedRead(videoIndexCache.get(videoIndexKey("videos",videoFilters)),"videos");
+    if(page==="video")return videoIndexReady(videoFilters);
     if(page==="mypage")return !S.memberToken||hasCachedRead("myPage",{year:S.year,section:"summary",activity_summary:true},"member");
     return page==="achievements"&&pageState.has(page);
   }
@@ -4248,6 +4270,7 @@
       switch (S.page) {
         case "home":
           await homePage(version);
+          if(version===S.pageVersion)prefetchVideoFromHome(version);
           break;
         case "mypage":
           await myPage(version);

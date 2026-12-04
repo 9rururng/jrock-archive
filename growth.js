@@ -183,7 +183,9 @@ window.GrowthView = (() => {
       if(el.dataset.rewardBound)continue;
       el.dataset.rewardBound="yes";
       el.addEventListener("toggle",()=>{
-        if(!el.open||el.dataset.loaded)return;
+        if(!el.open)return;
+        if(kind==="title")for(const other of root.querySelectorAll("[data-reward-index][open]"))if(other!==el)other.open=false;
+        if(el.dataset.loaded)return;
         const item=items[Number(el.dataset.rewardIndex)];if(!item)return;
         el.dataset.loaded="yes";
         el.querySelector(".reward-detail").innerHTML=(item.condition?'<p>'+e(item.condition)+'</p>':'')+(kind==="achievement"?'<p class="muted">'+Number(item.xp||0)+' XP</p>':'')+(item.date?'<p class="muted">기록일 '+e(String(item.date).slice(0,10))+'</p>':'')+(kind==="frame"?'<p>Lv. '+Number(String(item.id).split("-")[1])+' 해금</p>':'');
@@ -217,7 +219,7 @@ window.GrowthView = (() => {
     const data=await request("growth",{section:"collection"});if(!root.isConnected)return;
     if(!data?.v2||data.pending||data.read_only)throw new Error("프로필 설정을 사용할 수 없습니다.");
     const base={...data.profile},draft={...base};
-    const titles=data.titles||[],icons=data.icons||[],frames=data.frames||[];
+    const titles=data.titles||[],icons=[...(data.icons||[])].sort(),frames=data.frames||[];
     const titleOptions=()=>option("","칭호 없음")+titles.map(t=>option(t.id,t.name)).join("");
     root.innerHTML='<div class="profile-editor-preview" data-profile-preview></div><h3>프로필 사진</h3><div class="equip-icon-grid profile-icon-options">'+icons.map(id=>'<button type="button" data-pick-icon="'+e(id)+'" aria-label="프로필 사진 '+e(id)+'">'+art(id)+'</button>').join("")+'</div><label class="profile-title-select">칭호<select data-pick-title>'+titleOptions()+'</select></label>'+(quick?'':'<h3>기본 테두리</h3><div class="basic-border-options">'+Object.entries(borderNames).map(([id,label])=>'<button type="button" data-pick-border="'+id+'"><span data-border="'+id+'"></span>'+label+'</button>').join("")+'</div><h3>특수 프레임</h3><div class="special-frame-options">'+["frame-1",...frameLevels.map(n=>"frame-"+n)].map(id=>'<button type="button" data-pick-frame="'+id+'" '+(!frames.includes(id)?'disabled':'')+'>'+rewardSymbol("frame",id)+'<span>'+e(frameNames[id])+'</span><small>'+(id==="frame-1"?"기본":"Lv. "+id.split("-")[1])+(!frames.includes(id)?" · 미해금":"")+'</small></button>').join("")+'</div>')+'<p role="status" data-profile-status></p>'+button("변경 저장","data-save-profile");
     const titleSelect=root.querySelector("[data-pick-title]"),status=root.querySelector("[data-profile-status]"),save=root.querySelector("[data-save-profile]");
