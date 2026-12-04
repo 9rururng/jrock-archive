@@ -10,8 +10,10 @@ window.CONFIG = {
     if (!["home","video","yearly"].includes(action)) return;
     const url = new URL(window.CONFIG.API_URL);
     url.searchParams.set("action",action === "video" ? "videos" : action);
+    if (action === "home") url.searchParams.set("include_members","1");
     if (action === "video") {
       url.searchParams.set("compact","1");
+      url.searchParams.set("include_members","1");
       url.searchParams.set("paged","1");
     }
     if (action === "yearly") url.searchParams.set("year",new Intl.DateTimeFormat("en",{year:"numeric",timeZone:"Asia/Seoul"}).format(new Date()));
