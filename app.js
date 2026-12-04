@@ -8,7 +8,17 @@
 
 "use strict";
 
-(() => {
+(function start() {
+  if(!window.CONFIG&&document.getElementById("jrockConfig")&&document.readyState!=="complete"){
+    const resume=()=>{
+      window.removeEventListener("jrock-config-ready",resume);
+      window.removeEventListener("load",resume);
+      start();
+    };
+    window.addEventListener("jrock-config-ready",resume,{once:true});
+    window.addEventListener("load",resume,{once:true});
+    return;
+  }
 
   const SITE_NAME = "직일동 J-rock 소모임";
   const API_URL = window.CONFIG?.API_URL;
@@ -1266,6 +1276,35 @@
   let homeRequest = 0;
   let homeBlocks = {};
 
+  const homeSummaryKey="jrock_home_monthly_public_v1";
+  function storeHomeSummary(data) {
+    if(S.memberToken)return;
+    const {year,month,completed_members:completed,total_members:total}=data;
+    if(![year,month,completed,total].every(Number.isInteger)||completed<0||total<completed)return;
+    try{
+      localStorage.setItem(homeSummaryKey,JSON.stringify({period:year+"-"+String(month).padStart(2,"0"),completed,total,savedAt:Date.now()}));
+    }catch(error){ /* Optional browser storage. */ }
+  }
+
+  function showHomePreview() {
+    const period=today().slice(0,7);
+    const month=new Date(period+"-01T00:00:00Z").toLocaleString("en",{month:"long",year:"numeric",timeZone:"UTC"}).toUpperCase();
+    let summary=null;
+    if(!S.memberToken)try{
+      const saved=JSON.parse(localStorage.getItem(homeSummaryKey));
+      const age=Date.now()-saved?.savedAt;
+      if(saved?.period===period&&age>=0&&age<300000&&Number.isInteger(saved.completed)&&
+        Number.isInteger(saved.total)&&saved.total>=saved.completed&&saved.completed>=0)summary=saved;
+    }catch(error){ /* Optional browser storage. */ }
+    app.innerHTML=`<section class="home-preview">
+      <span class="eyebrow">MONTHLY CHALLENGE</span>
+      <h1 class="monthly-title">${esc(month)}</h1>
+      <div class="monthly-summary"><span class="muted small">월간 과제 완료 현황</span>
+        <span role="status">${summary?`<strong>${summary.completed} / ${summary.total}</strong> <small class="muted"> · 갱신 중</small>`:"현황 확인 중…"}</span>
+      </div>
+    </section>`;
+  }
+
   async function refreshHome(version = S.pageVersion) {
     const request = ++homeRequest;
     const cache = cacheGeneration;
@@ -1279,6 +1318,7 @@
       }
       drawHome(data, version);
       homeSnapshot = data;
+      storeHomeSummary(data);
       seedVideoPageFromHome(data);
     } catch (error) {
       if (request === homeRequest && version === S.pageVersion && homeRenderedVersion !== version) throw error;
@@ -1286,7 +1326,11 @@
   }
 
   async function homePage(version) {
-    if (!homeSnapshot) return refreshHome(version);
+    if(!homeSnapshot){
+      const refresh=refreshHome(version);
+      showHomePreview();
+      return refresh;
+    }
     const cached = hasCachedRead("home");
     perfPhase(cached ? "home:snapshot-hit" : "home:snapshot-stale");
     drawHome(cached ? homeSnapshot : {...homeSnapshot,recent_videos:[],members:homeSnapshot.members.map(member=>({...member,practice_count:undefined}))},version);
@@ -4336,7 +4380,7 @@
     renderHeader();
 
     app.setAttribute("aria-busy", "true");
-    if(!routeCached(S.page)){
+    if(S.page!=="home"&&!routeCached(S.page)){
       perfPhase("route:skeleton:"+S.page);
       app.innerHTML = heading(S.page.toUpperCase()) +
         '<div class="page-skeleton" aria-hidden="true"></div>';
