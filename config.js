@@ -18,10 +18,13 @@ window.CONFIG = {
       url.searchParams.set("paged","1");
     }
     if (action === "yearly") url.searchParams.set("year",new Intl.DateTimeFormat("en",{year:"numeric",timeZone:"Asia/Seoul"}).format(new Date()));
+    url.searchParams.sort();
     const startedAt = Date.now();
     const response = fetch(url.href,{method:"GET",cache:"no-store",credentials:"omit",signal:globalThis.AbortSignal?.timeout?.(45000)}).catch(()=>null);
     window.CONFIG.takeEntryResponse = href => {
-      if (href !== url.href) return undefined;
+      const requested = new URL(href);
+      requested.searchParams.sort();
+      if (requested.href !== url.href) return undefined;
       delete window.CONFIG.takeEntryResponse;
       return Date.now()-startedAt < 10000 ? response : undefined;
     };
