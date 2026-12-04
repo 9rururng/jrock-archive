@@ -732,7 +732,7 @@
   }
   function acceptPublicProfile(row, privateIcon){
     if(!row||str(row.member_id)!==S.memberId)return false;
-    if(privateIcon)ownProfileIcon=validIcon(privateIcon);
+    if(privateIcon)ownProfileIcon=validIcon(privateIcon)===validIcon(row.icon)?"":validIcon(privateIcon);
     const v={member_id:str(row.member_id),nickname:str(row.nickname),icon:validIcon(row.icon),frame:validFrame(row.frame),border:validBorder(row.border),title_name:str(row.title_name)};
     invalidateProfileRead();
     invalidateReads(["publicProfiles"]);
