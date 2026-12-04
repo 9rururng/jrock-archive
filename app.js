@@ -1465,8 +1465,10 @@
   // 조회한 영상 목록과 페이지는 같은 탭의 현재 로그인 상태에서 재사용한다.
   const videoIndexCache = new Map();
   const videoListingCache = new Map();
+  const VIDEO_SEARCH_DEBOUNCE_MS = 500;
   let videoFilters = {paged:1,compact:1};
   let videoSearchTimer = null;
+  const normalizedVideoSearch = value => str(value).normalize("NFKC").trim();
   const VIDEO_INDEX_MUTATIONS = new Set([
     "addAssignment", "addPractice", "updateVideo", "deleteVideo", "saveChallenge",
     "adminCreateMember", "adminRenameMember", "adminWithdrawMember", "adminRejoinMember", "adminMoveAssignment", "adminClearCache"
@@ -1560,7 +1562,7 @@
 
     try {
       const filters = savedFilters || {
-        paged:1,compact:1,q: str($("videoSearch")?.value).normalize("NFKC").trim(),
+        paged:1,compact:1,q: normalizedVideoSearch($("videoSearch")?.value),
         type: $("filterType")?.value || "",
         year: $("filterYear")?.value || "",
         month: $("filterMonth")?.value || "",
@@ -1589,7 +1591,7 @@
         more.textContent = "영상 더 보기";
         const prefetchNext = () => {
           const cursor=listing.cursor;
-          if(!cursor||navigator.connection?.saveData)return;
+          if(!cursor||filters.q||navigator.connection?.saveData)return;
           const prefetch=()=>{
             if(current()&&videoListingCache.get(key)===listing&&listing.cursor===cursor){
               void readVideoIndex("videos",{...filters,cursor}).catch(()=>{});
@@ -1914,7 +1916,7 @@
     // Lightweight summary first; expensive growth detail and video list never block it.
     const data=await member("myPage",{year:S.year,section:"summary",activity_summary:true});
     if(!active())return;
-    let current=data,canSubmit=false,canReadRank=false,ownType=S.myOwnType||"assignments",generation=0;
+    let current=data,canSubmit=false,canReadRank=false,ownType=S.myOwnType||"assignments",summaryRefreshVersion=0;
     let growthSummary=null,rankPromiseVersion=0;
     S.ownVideos.clear();
     app.innerHTML=heading("MY PAGE","나의 음악 활동 기록")+`
@@ -1979,10 +1981,26 @@
         if(!canReadRank)return;
         const root=$("myRankInfo");
         root.innerHTML='<div class="my-rank-pair"><div><span class="muted small">XP 순위</span><strong data-rank="xp">조회 중</strong></div><div><span class="muted small">업적 순위</span><strong data-rank="achievements">조회 중</strong></div></div>';
-        await Promise.all(["xp","achievements"].map(async metric=>{
+        const metrics=["xp","achievements"];
+        const showRank=(metric,rows)=>{
           const slot=root.querySelector(`[data-rank="${metric}"]`);
-          try{const rows=await member("growthRanks",{metric,scope:"mine"});if(!current()||!slot.isConnected)return;const own=Array.isArray(rows)?rows.find(r=>r.mine===true):null;slot.textContent=own&&num(own.rank)>0?`${num(own.rank)}위`:rows?.pending?"집계 준비 중":"—";}
-          catch{if(current()&&slot.isConnected)slot.textContent="조회 실패";}
+          if(!current()||!slot)return;
+          const own=Array.isArray(rows)?rows.find(r=>r.mine===true):null;
+          slot.textContent=own&&num(own.rank)>0?`${num(own.rank)}위`:rows?.pending?"집계 준비 중":"—";
+        };
+        if(data.rank_summary===true){
+          try{
+            const result=await member("growthRanks",{metric:"summary",scope:"mine"});
+            for(const metric of metrics)showRank(metric,result.pending?result:result[metric]);
+          }catch(error){
+            if(current())for(const slot of root.querySelectorAll("[data-rank]"))slot.textContent="조회 실패";
+          }
+          return;
+        }
+        // Older servers can still supply the two individual ranks.
+        await Promise.all(metrics.map(async metric=>{
+          try{showRank(metric,await member("growthRanks",{metric,scope:"mine"}));}
+          catch{const slot=root.querySelector(`[data-rank="${metric}"]`);if(current()&&slot)slot.textContent="조회 실패";}
         }));
       };
       await Promise.all([level,ranks()]);
@@ -1991,7 +2009,11 @@
     function rememberOwn(items){for(const v of items)S.ownVideos.set(str(v.video_id),v);rememberVideos(items);}
     const fetchOwn=async(kind,year=S.year)=>arr((await member("myPage",{year,section:kind})).videos);
     async function ownItems(type){
-      if(type==="all")return (await Promise.all([fetchOwn("assignments"),fetchOwn("practice")])).flat();
+      if(type==="all")return fetchOwn("videos");
+      if(hasCachedRead("myPage",{year:S.year,section:"videos"},"member")){
+        const videoKind=type==="practice"?"practice":"assignment";
+        return (await fetchOwn("videos")).filter(video=>videoType(video)===videoKind);
+      }
       return fetchOwn(type);
     }
     for(const panel of app.querySelectorAll("[data-my-lazy]")){
@@ -1999,9 +2021,9 @@
       let loadVersion=0;
       const run=async(force=false)=>{
         if(!active()||!panel.isConnected||!panel.open||(!force&&panel.dataset.loaded))return;
-        const request=++loadVersion,gen=generation,selected=ownType;
+        const request=++loadVersion,selected=ownType;
         panel.dataset.loaded="pending";root.innerHTML=loading();
-        const currentRequest=()=>active()&&panel.isConnected&&request===loadVersion&&gen===generation;
+        const currentRequest=()=>active()&&panel.isConnected&&request===loadVersion;
         try{
           if(kind==="stats"||kind==="goals"){
             const inner=document.createElement("div");root.replaceChildren(inner);
@@ -2038,9 +2060,11 @@
     // Partial refresh: keep expanded sections and scroll position, only fetch visible affected data.
     S.refreshMyPage=async(action)=>{
       if(!active())return;
+      const refreshVersion=++summaryRefreshVersion;
+      const latest=()=>active()&&summaryRefreshVersion===refreshVersion;
       const refreshSummary=["saveChallenge","myPause","myResume","addAssignment","addPractice","updateVideo","deleteVideo","remoteData"].includes(action);
-      if(refreshSummary){try{const next=await member("myPage",{year:S.year,section:"summary",activity_summary:true});if(active())renderSummary(next);}catch(error){toast("저장 완료 · 요약 갱신 실패: "+error.message,"error");}}
-      if(!active())return;
+      if(refreshSummary){try{const next=await member("myPage",{year:S.year,section:"summary",activity_summary:true});if(latest())renderSummary(next);}catch(error){if(latest())toast("요약 갱신 실패: "+error.message,"error");}}
+      if(!latest())return;
       const changedVideos=["addAssignment","addPractice","updateVideo","deleteVideo","remoteData"].includes(action);
       const affected=changedVideos?["videos","calendar","yearly","stats"]:["yearly"];
       if(changedVideos)S.ownVideos.clear();
@@ -3829,9 +3853,15 @@
             "success"
           );
 
-          if (pageVersion === S.pageVersion) {
-            if(S.page==="mypage"&&S.refreshMyPage)await S.refreshMyPage(action);else await render();
-          }
+          const refresh=()=>{
+            if(pageVersion!==S.pageVersion||authVersion!==S.authVersion)return;
+            return S.page==="mypage"&&S.refreshMyPage ? S.refreshMyPage(action) : render();
+          };
+          if(["addAssignment","addPractice","updateVideo"].includes(action)){
+            void Promise.resolve().then(refresh).catch(()=>{
+              if(pageVersion===S.pageVersion&&authVersion===S.authVersion)toast("저장 완료 · 화면 갱신 실패","error");
+            });
+          }else await refresh();
           return;
         }
 
@@ -4415,7 +4445,8 @@
     if (event.isComposing) return;
     if(el.id==="videoSearch"){
       clearTimeout(videoSearchTimer);S.filterVersion++;
-      const version=S.pageVersion;videoSearchTimer=setTimeout(()=>{if(version===S.pageVersion&&S.page==="video")void filterVideos();},300);
+      videoFilters={...videoFilters,q:normalizedVideoSearch(el.value)};
+      const version=S.pageVersion;videoSearchTimer=setTimeout(()=>{if(version===S.pageVersion&&S.page==="video")void filterVideos();},VIDEO_SEARCH_DEBOUNCE_MS);
       return;
     }
 
@@ -4446,6 +4477,13 @@
       updateComposer();
       searchMentions();
     }
+  });
+
+  document.addEventListener("keydown", event => {
+    if(event.target.id!=="videoSearch"||event.key!=="Enter"||event.isComposing||event.keyCode===229||event.repeat)return;
+    event.preventDefault();
+    clearTimeout(videoSearchTimer);
+    void filterVideos();
   });
 
   document.addEventListener("compositionend", event => {
