@@ -493,7 +493,8 @@
       throw new Error("config.js의 API_URL을 확인해주세요.");
     }
 
-    if(action==="home")data={...data,include_members:1};
+    if(action==="home")data={...data,include_members:1,card_fields:1};
+    if(action==="videos"&&String(data.paged)==="1"&&String(data.compact)==="1")data={...data,card_fields:1};
     const authVersion = S.authVersion;
     const useGet = mode === "public" || (mode === "read" && !S.memberToken);
 
@@ -713,8 +714,20 @@
     const profile=profileLookup(id,nickname);
     return `<span class="member-profile member-profile-${size}" data-member-profile data-profile-id="${esc(id)}" data-profile-name="${esc(nickname || "회원")}">${profileInner(profile,nickname,privateAvatarId(id,profile))}</span>`;
   }
+  function activityMemberName(member) {
+    const title=str(member.title_name??profileLookup(member.member_id,member.nickname)?.title_name);
+    return `<span class="home-activity-name" data-activity-title-id="${esc(member.member_id)}"><span class="home-activity-title"${title?"":" hidden"}>${esc(title)}</span><strong>${esc(member.nickname)}</strong></span>`;
+  }
   const hydratedProfiles = new WeakMap();
   function hydrateProfiles() {
+    for(const node of document.querySelectorAll("[data-activity-title-id]")){
+      const profile=profileLookup(node.dataset.activityTitleId);
+      if(!profile)continue;
+      const title=str(profile.title_name);
+      const target=node.querySelector(".home-activity-title");
+      target.textContent=title;
+      target.hidden=!title;
+    }
     document.querySelectorAll("[data-member-profile]").forEach(node=>{
       const id=node.dataset.profileId, name=node.dataset.profileName;
       const profile = profileLookup(id,name);
@@ -1182,7 +1195,7 @@
     </span>`;
   }
 
-  function videoCard(video, own = false) {
+  function videoCard(video, own = false, compactCard = false) {
     const id = esc(video.video_id);
     const type = videoType(video);
     const image = thumbnail(video);
@@ -1212,7 +1225,7 @@
               loading="lazy" referrerpolicy="no-referrer">`
           : `<span class="thumbnail-placeholder">
               ${icon("play", 26)}
-              ${video.youtube_url ? "YOUTUBE" : video._compactList ? "VIDEO" : "EXTERNAL LINK"}
+              ${video.youtube_url || video.is_youtube ? "YOUTUBE" : video._compactList || compactCard ? "VIDEO" : "EXTERNAL LINK"}
             </span>`}
 
         <span class="play-overlay">
@@ -1236,7 +1249,7 @@
           ? `<span class="video-artist">${esc(video.artist)}</span>`
           : ""}
 
-        ${video.memo
+        ${!compactCard && video.memo
           ? `<span class="video-memo">${esc(video.memo)}</span>${Array.from(str(video.memo)).length>48||str(video.memo).includes("\n")
             ?button("메모 더 보기","openVideo",idAttr(video.video_id),"video-memo-more button-small button-ghost"):""}`
           : ""}
@@ -1259,10 +1272,10 @@
     </article>`;
   }
 
-  function videoGrid(videos, own = false) {
+  function videoGrid(videos, own = false, compactCard = false) {
     return videos.length
       ? `<div class="video-grid">
-          ${videos.map(v => videoCard(v, own)).join("")}
+          ${videos.map(v => videoCard(v, own, compactCard)).join("")}
         </div>`
       : empty("등록된 영상이 없습니다.");
   }
@@ -1433,7 +1446,7 @@
         </details>
       `)}
 
-      ${section("RECENT VIDEOS", videoGrid(videos),
+      ${section("RECENT VIDEOS", videoGrid(videos,false,true),
         button("전체 보기", "goVideo", "", "button-small button-outline")
       ).replace("<section ", "<section data-home-videos ")}
     `;
@@ -1476,7 +1489,7 @@
             const practiceLabel=known?`연습 ${count}개`:"연습 확인 중";
             return `<article class="member-card home-activity-card${S.memberId===str(m.member_id)?" home-activity-mine":""}">
               <button type="button" class="home-activity-profile" data-action="openMember" ${idAttr(m.member_id)} ${period}>
-                ${statusMark(memberStatus(m))}<span class="member-name">${memberProfile(m.member_id,m.nickname,"xs")}</span>
+                ${statusMark(memberStatus(m))}${activityMemberName(m)}
               </button>
               <button type="button" class="home-practice-count" data-practice-count ${known&&count>0?`data-action="relatedVideos" data-type="practice" data-song="${esc(m.nickname)} · 이달의 연습 영상" ${idAttr(m.member_id)} ${period}`:"disabled"}>
                 ${icon("play",14)}<span>${practiceLabel}</span>
@@ -1561,7 +1574,7 @@
         body.innerHTML=rows.length?
           `<p>${esc(period)} · 과제 완료 ${completed.length} / ${eligible.length}</p>
           <ul class="home-archive-list">${rows.map(({member,month})=>
-            `<li>${statusMark(monthStatus(month))}<div>${memberProfile(member.member_id,member.nickname,"sm")}
+            `<li>${statusMark(monthStatus(month))}<div>${activityMemberName(member)}
             ${month.song_title?`<small>${esc(month.song_title)}${month.artist?` · ${esc(month.artist)}`:""}</small>`:""}</div>
             ${month.assignment_count?button("과제 영상","relatedVideos",idAttr(member.member_id)+` data-year="${selectedYear}" data-month="${selectedMonth}"`,"button-small"):""}</li>`).join("")}</ul>`+
           legend(true):empty("선택한 달의 활동 기록이 없습니다.");
@@ -1757,7 +1770,7 @@
       S.videos.clear();
       rememberVideos(listing.videos);
       $("videoCount").textContent = `${result?.total ?? videos.length} VIDEOS`;
-      target.innerHTML = videoGrid(listing.videos);
+      target.innerHTML = videoGrid(listing.videos,false,true);
       if (listing.cursor || listing.shown < videos.length) {
         const more = document.createElement("button");
         more.className = "button";
@@ -1787,7 +1800,7 @@
             listing.videos.push(...newItems);
             rememberVideos(newItems);
             perfPhase("video:more:html:start");
-            const markup=newItems.map(v=>videoCard(v,false)).join("");
+            const markup=newItems.map(v=>videoCard(v,false,true)).join("");
             perfPhase("video:more:html:end");
             target.querySelector(".video-grid").insertAdjacentHTML("beforeend",markup);
             perfPhase("video:more:dom");
@@ -2145,7 +2158,6 @@
         <section class="panel my-collection" id="myCollection"><h2>나의 컬렉션</h2><p class="muted small">내가 획득한 보상 · 개수를 눌러 펼치기</p><div id="myCollectionBody"></div></section>
         <details class="panel" data-my-lazy="calendar"><summary>활동 달력</summary><div id="growthCalendar" data-my-content></div></details>
         <details class="panel" data-my-lazy="yearly"><summary>연간 활동 기록</summary><div data-my-content></div></details>
-        <details class="panel" data-my-lazy="stats"><summary>활동 통계</summary><div data-my-content></div></details>
         ${S.readOnly?"":'<details class="panel" data-my-lazy="goals"><summary>나의 목표</summary><div data-my-content></div></details>'}
       </div>`;
     const collectionView=GrowthView.mountOwnedCollection($("myCollectionBody"),scopedMemberRequest(),{initialTab:S.myCollectionTab||"",onTab:tab=>{S.myCollectionTab=tab;}});
@@ -2237,31 +2249,31 @@
         if(!active()||!panel.isConnected||!panel.open||(!force&&panel.dataset.loaded))return;
         const request=++loadVersion,selected=ownType;
         panel.dataset.loaded="pending";
-        if(!["calendar","videos"].includes(kind)||!hasCachedRead("myPage",ownVideoQuery(),"member"))root.innerHTML=loading();
+        if(kind!=="videos"||!hasCachedRead("myPage",ownVideoQuery(),"member"))root.innerHTML=loading();
         const currentRequest=()=>active()&&panel.isConnected&&request===loadVersion;
         try{
-          if(kind==="stats"||kind==="goals"){
+          if(kind==="goals"){
             const inner=document.createElement("div");root.replaceChildren(inner);
-            await GrowthView.mountPersonalDetails(inner,scopedMemberRequest(),today(),kind);if(!currentRequest())return;
+            await GrowthView.mountPersonalDetails(inner,scopedMemberRequest(),today());if(!currentRequest())return;
           }else if(kind==="yearly"){
             const extra=await member("myPage",{year:S.year,section:"yearly"});if(!currentRequest())return;
             root.innerHTML=`<select id="yearSelector" aria-label="연도">${yearOptions(S.year)}</select>`+memberYearHtml(extra.yearly||extra);
+          }else if(kind==="calendar"){
+            const data=await member("myPage",{section:"calendar"});if(!currentRequest())return;
+            GrowthView.calendar(root,arr(data.videos),today());
           }else{
-            const items=await ownItems(kind==="calendar"?"all":selected);if(!currentRequest())return;
+            const items=await ownItems(selected);if(!currentRequest())return;
             rememberOwn(items);
-            if(kind==="calendar")GrowthView.calendar(root,items,today());
-            else{
               const ordered=[...items].sort((a,b)=>str(b.created_at).localeCompare(str(a.created_at)));
               let shown=12;
               root.innerHTML=videoGrid(ordered.slice(0,shown),!S.readOnly);
               if(ordered.length>shown){const more=document.createElement("button");more.className="button";more.textContent="영상 더 보기";more.type="button";more.onclick=()=>{if(!currentRequest())return;root.querySelector(".video-grid").insertAdjacentHTML("beforeend",ordered.slice(shown,shown+12).map(v=>videoCard(v,!S.readOnly)).join(""));shown+=12;if(shown>=ordered.length)more.remove();};root.append(more);}
-            }
           }
           if(currentRequest())panel.dataset.loaded="yes";
         }catch(error){if(currentRequest()){root.innerHTML=`<p class="notice error">${esc(error.message)}</p><button type="button" class="button" data-retry-detail>다시 시도</button>`;root.querySelector("[data-retry-detail]").onclick=()=>void run(true);delete panel.dataset.loaded;}}
       };
       loaders.set(kind,{panel,run,invalidate:()=>{loadVersion++;delete panel.dataset.loaded;}});
-      if(kind==="videos"||kind==="calendar"){
+      if(kind==="videos"){
         const summary=panel.querySelector("summary");
         const warm=()=>{
           if(!active()||panel.open||S.writing||S.revalidating||navigator.connection?.saveData)return;
@@ -3295,17 +3307,19 @@
     }
   }
 
+  let notificationListPending=null;
+  let notificationListVersion=0;
   async function pollNotifications() {
-    if (!S.memberToken || S.readOnly || S.polling || document.hidden) return;
+    if (!S.memberToken || S.readOnly || S.polling || document.hidden || notificationListPending===S.authVersion) return;
 
     S.polling = true;
 
-    const version = S.authVersion;
+    const version = S.authVersion, listVersion=notificationListVersion;
 
     try {
       const data = await member("getUnreadNotificationCount");
 
-      if (version !== S.authVersion) return;
+      if (version !== S.authVersion || listVersion!==notificationListVersion) return;
 
       setUnread(
         typeof data === "number"
@@ -3336,7 +3350,7 @@
 
       <span class="notification-content">
         <span class="notification-message">
-          ${type === "GROWTH" ? "새 성장 기록 ·" : memberProfile(item.actor_member_id || item.actor_id,item.actor_nickname,"xs")+"님이"}
+          ${type === "GROWTH" ? "새 성장 기록 ·" : esc(item.actor_nickname || "이전 회원")+"님이"}
           ${esc(NOTIFICATION_LABELS[type] || "새로운 활동을 남겼습니다.")}
         </span>
 
@@ -3353,6 +3367,8 @@
     const version = showModal(
       modalTitle("NOTIFICATIONS") + loading()
     );
+    const listVersion=++notificationListVersion;
+    notificationListPending=S.authVersion;
 
     try {
       const result = await member("getNotifications", { offset: 0 });
@@ -3383,6 +3399,8 @@
         </div>`;
     } catch (error) {
       modalError(error, version);
+    } finally {
+      if(listVersion===notificationListVersion)notificationListPending=null;
     }
   }
 

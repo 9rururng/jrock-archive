@@ -10,6 +10,7 @@ window.CONFIG = {
     if (!["home","video","yearly"].includes(action)) return;
     const url = new URL(window.CONFIG.API_URL);
     url.searchParams.set("action",action === "video" ? "videos" : action);
+    if(action==="home"||action==="video")url.searchParams.set("card_fields","1");
     if (action === "home") url.searchParams.set("include_members","1");
     if (action === "video") {
       url.searchParams.set("compact","1");

@@ -141,12 +141,11 @@ window.GrowthView = (() => {
       root.innerHTML=summary+'<nav class="growth-tabs" aria-label="내 성장 메뉴">'+[["catalog","내 업적"],["titles","칭호 및 프로필"],...(!data.read_only?[["ranks","순위"]]:[])].map(([k,n])=>button(n,'data-growth-tab="'+k+'" aria-pressed="'+(tab===k)+'"')).join("")+'</nav><div data-growth-tab-body></div><p role="status" data-growth-status></p>';
       mountTab();
     }else{
-      root.innerHTML='<div class="growth-month-summary"><h3>이달의 활동</h3><p>활동 '+Number(data.stats.monthly_days||0)+'일 · 연습 '+Number(data.stats.monthly_practice||0)+'건 · 과제 '+Number(data.stats.monthly_assignment||0)+'건</p></div>'+details("collection","획득한 칭호 및 프로필")+details("recent","최근 업적 및 다음 목표")+details("trend","활동 통계")+(!data.read_only?details("goals","다음 달 목표"):"")+'<p role="status" data-growth-status></p>';
+      root.innerHTML='<div class="growth-month-summary"><h3>이달의 활동</h3><p>활동 '+Number(data.stats.monthly_days||0)+'일 · 연습 '+Number(data.stats.monthly_practice||0)+'건 · 과제 '+Number(data.stats.monthly_assignment||0)+'건</p></div>'+details("collection","획득한 칭호 및 프로필")+details("recent","최근 업적 및 다음 목표")+(!data.read_only?details("goals","다음 달 목표"):"")+'<p role="status" data-growth-status></p>';
       for(const panel of root.querySelectorAll("[data-growth-detail]"))lazy(panel,body=>{
         switch(panel.dataset.growthDetail){
           case "collection":mountCollection(body);break;
           case "recent":body.innerHTML=recentSummary();break;
-          case "trend":body.innerHTML='<p>최장 연속 '+Number(data.stats.streak||0)+'일</p><h3>최근 6개월 연습</h3><ul class="growth-chart">'+(data.stats.trend||[]).map(point=>'<li><span>'+e(point.month)+'</span><meter min="0" max="'+Math.max(1,...(data.stats.trend||[]).map(p=>Number(p.practice)||0))+'" value="'+Number(point.practice||0)+'"></meter> '+Number(point.practice||0)+'건</li>').join("")+'</ul>';break;
           case "goals":body.innerHTML=["영상","활동일"].map((label,i)=>'<label>'+label+' <select data-goal-v2="'+i+'">'+[4,6,8,10,12].map(n=>'<option value="'+n+'" '+(n===data.profile.goals?.[goalMonth]?.[i===0?"video_goal":"day_goal"]?'selected':'')+'>'+n+'</option>').join("")+'</select></label>').join("")+button("목표 저장","data-save-v2");break;
         }
       });
@@ -249,13 +248,9 @@ window.GrowthView = (() => {
       }else return;preview();
     };preview();
   }
-  async function mountPersonalDetails(root,request,today,kind){
-    const data=await request("growth",{section:"stats"});if(!root.isConnected)return;
+  async function mountPersonalDetails(root,request,today){
+    const data=await request("growth",{section:"goals"});if(!root.isConnected)return;
     if(data.pending){root.textContent="성장 집계 준비 중입니다.";return;}
-    if(kind==="stats"){
-      const stats=data.stats||{},trend=stats.trend||[];
-      root.innerHTML='<p>최장 연속 '+Number(stats.streak||0)+'일</p><h3>최근 6개월 연습</h3><ul class="growth-chart">'+trend.map(point=>'<li><span>'+e(point.month)+'</span><meter min="0" max="'+Math.max(1,...trend.map(p=>Number(p.practice)||0))+'" value="'+Number(point.practice||0)+'"></meter> '+Number(point.practice||0)+'건</li>').join("")+'</ul>';return;
-    }
     if(data.read_only)return;
     const current=data.goal_month||today.slice(0,7), currentGoal=data.profile?.goals?.[current];
     const next=new Date(current+"-01T00:00:00Z");next.setUTCMonth(next.getUTCMonth()+1);
