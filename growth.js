@@ -172,7 +172,9 @@ window.GrowthView = (() => {
   const frameNames={"frame-1":"기본 테두리","frame-10":"더블 링","frame-20":"디지털 링","frame-30":"크리스탈","frame-50":"아케인","frame-75":"로열 골드","frame-100":"레전더리"};
   const borderNames={silver:"실버",red:"레드",blue:"블루",green:"그린",purple:"퍼플"};
   const rewardSymbol=(kind,id)=>kind==="frame"?'<span class="member-avatar-shell reward-frame-preview" data-frame="'+e(frameNames[id]?id:"frame-1")+'" data-border="silver">'+art("icon-000")+'</span>':kind==="title"?'<span class="reward-symbol" aria-hidden="true">✧</span>':'<span class="reward-symbol" aria-hidden="true">♜</span>';
-  const rewardArt=(item,kind)=>kind==="achievement"&&item.reward_icon_id?art(item.reward_icon_id):rewardSymbol(kind,item.id);
+  const rewardArt=(item,kind)=>kind==="achievement"&&/^(?:P0(?:0[1-9]|[1-4][0-9]|50)|H(?:0(?:0[1-9]|[1-9][0-9])|1[0-9]{2}|2(?:[0-4][0-9]|50)))$/.test(item.id)
+    ?'<img class="achievement-art" width="44" height="44" loading="lazy" decoding="async" alt="" src="./assets/achievements/'+item.id+'.svg">'
+    :rewardSymbol(kind,item.id);
   function rewardCardMarkup(items,kind,profile={},offset=0){
     return items.map((item,i)=>'<details class="reward-card" data-reward-index="'+(offset+i)+'" data-reward-id="'+e(item.id)+'"><summary>'+rewardArt(item,kind)+'<strong>'+e(item.name)+'</strong>'+((kind==="title"&&item.id===profile.title)||(kind==="frame"&&item.id===profile.frame)?'<small class="reward-equipped">장착 중</small>':'')+'</summary><div class="reward-detail"></div></details>').join("");
   }
@@ -316,7 +318,7 @@ window.GrowthView = (() => {
       panel.className="catalog-extra";
       node.append(panel);
       if(item.category||item.rarity)panel.innerHTML='<p class="muted">'+e([item.category,item.rarity].filter(Boolean).join(" · "))+'</p>';
-      if(item.reward_icon_id)panel.insertAdjacentHTML("beforeend",'<p class="muted">보상 · 프로필 아이콘</p>');
+      if(item.reward_icon_id)panel.insertAdjacentHTML("beforeend",'<p class="muted">보상 · 프로필 아이콘</p>'+art(item.reward_icon_id));
       if(kind==="title")panel.insertAdjacentHTML("beforeend",'<div class="member-profile">'+(window.MemberProfileView?.avatar({icon:"icon-000"})||art("icon-000"))+'<span class="member-profile-text"><span class="member-profile-title">'+e(item.name)+'</span><span class="member-profile-name">회원</span></span></div>');
       panel.insertAdjacentHTML("beforeend",'<p data-reward-count class="muted"></p><div data-personal-progress></div>'+button("획득 회원 보기",'data-holders aria-expanded="false"')+(kind==="title"?button("장착 회원 보기",'data-holders="equipped" aria-expanded="false"'):"")+'<div data-holder-list hidden></div>');
       panel.dataset.rewardId=item.id;
