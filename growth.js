@@ -141,12 +141,11 @@ window.GrowthView = (() => {
       root.innerHTML=summary+'<nav class="growth-tabs" aria-label="내 성장 메뉴">'+[["catalog","내 업적"],["titles","칭호 및 프로필"],...(!data.read_only?[["ranks","순위"]]:[])].map(([k,n])=>button(n,'data-growth-tab="'+k+'" aria-pressed="'+(tab===k)+'"')).join("")+'</nav><div data-growth-tab-body></div><p role="status" data-growth-status></p>';
       mountTab();
     }else{
-      root.innerHTML='<div class="growth-month-summary"><h3>이달의 활동</h3><p>활동 '+Number(data.stats.monthly_days||0)+'일 · 연습 '+Number(data.stats.monthly_practice||0)+'건 · 과제 '+Number(data.stats.monthly_assignment||0)+'건</p></div>'+details("collection","획득한 칭호 및 프로필")+details("recent","최근 업적 및 다음 목표")+details("trend","활동 통계")+(!data.read_only?details("goals","다음 달 목표"):"")+'<p role="status" data-growth-status></p>';
+      root.innerHTML='<div class="growth-month-summary"><h3>이달의 활동</h3><p>활동 '+Number(data.stats.monthly_days||0)+'일 · 연습 '+Number(data.stats.monthly_practice||0)+'건 · 과제 '+Number(data.stats.monthly_assignment||0)+'건</p></div>'+details("collection","획득한 칭호 및 프로필")+details("recent","최근 업적 및 다음 목표")+(!data.read_only?details("goals","다음 달 목표"):"")+'<p role="status" data-growth-status></p>';
       for(const panel of root.querySelectorAll("[data-growth-detail]"))lazy(panel,body=>{
         switch(panel.dataset.growthDetail){
           case "collection":mountCollection(body);break;
           case "recent":body.innerHTML=recentSummary();break;
-          case "trend":body.innerHTML='<p>최장 연속 '+Number(data.stats.streak||0)+'일</p><h3>최근 6개월 연습</h3><ul class="growth-chart">'+(data.stats.trend||[]).map(point=>'<li><span>'+e(point.month)+'</span><meter min="0" max="'+Math.max(1,...(data.stats.trend||[]).map(p=>Number(p.practice)||0))+'" value="'+Number(point.practice||0)+'"></meter> '+Number(point.practice||0)+'건</li>').join("")+'</ul>';break;
           case "goals":body.innerHTML=["영상","활동일"].map((label,i)=>'<label>'+label+' <select data-goal-v2="'+i+'">'+[4,6,8,10,12].map(n=>'<option value="'+n+'" '+(n===data.profile.goals?.[goalMonth]?.[i===0?"video_goal":"day_goal"]?'selected':'')+'>'+n+'</option>').join("")+'</select></label>').join("")+button("목표 저장","data-save-v2");break;
         }
       });
@@ -249,17 +248,29 @@ window.GrowthView = (() => {
       }else return;preview();
     };preview();
   }
-  async function mountPersonalDetails(root,request,today,kind){
-    const data=await request("growth",{section:"stats"});if(!root.isConnected)return;
+  async function mountPersonalDetails(root,request,today){
+    const data=await request("growth",{section:"goals"});if(!root.isConnected)return;
     if(data.pending){root.textContent="성장 집계 준비 중입니다.";return;}
-    if(kind==="stats"){
-      const stats=data.stats||{},trend=stats.trend||[];
-      root.innerHTML='<p>최장 연속 '+Number(stats.streak||0)+'일</p><h3>최근 6개월 연습</h3><ul class="growth-chart">'+trend.map(point=>'<li><span>'+e(point.month)+'</span><meter min="0" max="'+Math.max(1,...trend.map(p=>Number(p.practice)||0))+'" value="'+Number(point.practice||0)+'"></meter> '+Number(point.practice||0)+'건</li>').join("")+'</ul>';return;
-    }
     if(data.read_only)return;
-    const next=new Date(today.slice(0,7)+"-01T00:00:00Z");next.setUTCMonth(next.getUTCMonth()+1);const month=next.toISOString().slice(0,7),goal=data.profile?.goals?.[month]||{};
-    root.innerHTML='<h3>'+e(month)+' 목표</h3>'+[["video_goal","영상"],["day_goal","활동일"]].map(([key,label])=>'<label>'+label+' <select data-goal-key="'+key+'">'+[4,6,8,10,12].map(n=>'<option '+(n===Number(goal[key]||4)?"selected":"")+' value="'+n+'">'+n+'</option>').join("")+'</select></label>').join("")+'<p role="status"></p>'+button("목표 저장","data-goal-save");
-    const save=root.querySelector("[data-goal-save]"),status=root.querySelector("[role=status]");save.onclick=async()=>{save.disabled=true;try{const args=Object.fromEntries([...root.querySelectorAll("[data-goal-key]")].map(el=>[el.dataset.goalKey,Number(el.value)]));const result=await request("growthSave",{...args,summary:true});if(!result?.v2)throw new Error("목표 저장 응답 오류");status.textContent="저장했습니다.";}catch(err){status.textContent=err.message;}finally{save.disabled=false;}};
+    const current=data.goal_month||today.slice(0,7), currentGoal=data.profile?.goals?.[current];
+    const next=new Date(current+"-01T00:00:00Z");next.setUTCMonth(next.getUTCMonth()+1);
+    const month=next.toISOString().slice(0,7),goal=data.profile?.goals?.[month]||{};
+    root.innerHTML='<section class="my-goal-current"><h3>'+e(current)+' 이달의 목표</h3><p>'+(currentGoal?"영상 "+Number(currentGoal.video_goal)+"건 · 활동일 "+Number(currentGoal.day_goal)+"일":"설정된 목표가 없습니다.")+'</p></section><section class="my-goal-next"><h3>'+e(month)+' 다음 달 목표 예약</h3><div class="my-goal-fields">'+[["video_goal","영상"],["day_goal","활동일"]].map(([key,label])=>'<label>'+label+' <select data-goal-key="'+key+'">'+[4,6,8,10,12].map(n=>'<option '+(n===Number(goal[key]||4)?"selected":"")+' value="'+n+'">'+n+'</option>').join("")+'</select></label>').join("")+'</div><p role="status"></p>'+button("목표 저장","data-goal-save")+'</section>';
+    const save=root.querySelector("[data-goal-save]"),status=root.querySelector("[role=status]");
+    save.onclick=async()=>{
+      if(!data.goal_month&&new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit"}).format(new Date())!==current){
+        status.textContent="월이 바뀌었습니다. 페이지를 새로 고쳐 주세요.";
+        return;
+      }
+      save.disabled=true;
+      try{
+        const args=Object.fromEntries([...root.querySelectorAll("[data-goal-key]")].map(el=>[el.dataset.goalKey,Number(el.value)]));
+        const result=await request("growthSave",{...args,expected_goal_month:month,summary:true});
+        if(!result?.v2)throw new Error("목표 저장 응답 오류");
+        status.textContent="저장했습니다.";
+      }catch(err){status.textContent=err.message;}
+      finally{save.disabled=false;}
+    };
   }
 
   let catalogPromise=null,catalogValue=null,titleValue=null;
@@ -320,7 +331,7 @@ window.GrowthView = (() => {
       if(item.category||item.rarity)panel.innerHTML='<p class="muted">'+e([item.category,item.rarity].filter(Boolean).join(" · "))+'</p>';
       if(item.reward_icon_id)panel.insertAdjacentHTML("beforeend",'<p class="muted">보상 · 프로필 아이콘</p>'+art(item.reward_icon_id));
       if(kind==="title")panel.insertAdjacentHTML("beforeend",'<div class="member-profile">'+(window.MemberProfileView?.avatar({icon:"icon-000"})||art("icon-000"))+'<span class="member-profile-text"><span class="member-profile-title">'+e(item.name)+'</span><span class="member-profile-name">회원</span></span></div>');
-      panel.insertAdjacentHTML("beforeend",'<p data-reward-count class="muted"></p><div data-personal-progress></div>'+button("획득 회원 보기",'data-holders aria-expanded="false"')+(kind==="title"?button("장착 회원 보기",'data-holders="equipped" aria-expanded="false"'):"")+'<div data-holder-list hidden></div>');
+      panel.insertAdjacentHTML("beforeend",'<div class="catalog-reward-status"><p data-reward-ownership hidden></p><p data-reward-count></p><div data-personal-progress></div></div><div class="catalog-holder-actions">'+button("획득 회원 보기",'data-holders aria-expanded="false"')+(kind==="title"?button("장착 회원 보기",'data-holders="equipped" aria-expanded="false"'):"")+'</div><div data-holder-list hidden></div>');
       panel.dataset.rewardId=item.id;
       panel.dataset.kind=kind;
       updateDetails(panel);
@@ -342,13 +353,17 @@ window.GrowthView = (() => {
     }
     function updateDetails(panel){
       const {rewardId:id,kind}=panel.dataset,summary=totals(kind,id);
+      const ownership=panel.querySelector("[data-reward-ownership]");
+      const ownedSet=ownedRewards?.[kind==="title"?"titles":"achievements"];
+      ownership.hidden=!ownedSet&&!personal;
+      ownership.textContent=(ownedSet?ownedSet.has(id):has(kind,id))?"획득":"미획득";
       panel.querySelector("[data-reward-count]").textContent=!summary?statsStatus:kind==="title"?
         "획득 "+summary.holders+"명 · 장착 "+summary.equipped+"명":
         "획득 "+summary.holders+"/"+stats.total+"명 · 달성률 "+(summary.rate==null?"—":summary.rate+"%")+" · 최초 획득 기록 미확인";
       const mine=panel.querySelector("[data-personal-progress]");
       if(!personal){mine.replaceChildren();return;}
       const progress=personal.achievements?.[id]?.progress;
-      mine.innerHTML='<p>'+(has(kind,id)?"획득":"미획득")+'</p>'+(kind==="achievement"&&progress?
+      mine.innerHTML=(kind==="achievement"&&progress?
         '<meter min="0" max="100" value="'+Number(progress.percent)+'">'+Number(progress.percent)+'%</meter> '+Number(progress.percent)+'%<ul>'+
         progress.counts.map(row=>'<li>'+e(row.label)+' '+Number(row.current)+'/'+Number(row.target)+'</li>').join("")+'</ul>':kind==="achievement"&&!has(kind,id)?'<p class="muted">수치 진행률을 제공할 수 없는 조건입니다.</p>':"");
     }
@@ -357,6 +372,11 @@ window.GrowthView = (() => {
         (!owned?.value||(Boolean(has(kind,r.id))===(owned.value==="yes")))&&(!q||normalize(r.name+" "+(r.condition||"")+" "+(r.description||"")).includes(q)));
       if(sort.value==="rarity")items.sort((a,b)=>ordered.indexOf(b.rarity)-ordered.indexOf(a.rarity));
       if(sort.value==="rate")items.sort((a,b)=>(totals(kind,a.id)?.rate??Infinity)-(totals(kind,b.id)?.rate??Infinity));
+      if(ownedRewards){
+        const ownedSet=ownedRewards[kind==="title"?"titles":"achievements"];
+        items.sort((a,b)=>Number(ownedSet.has(b.id))-Number(ownedSet.has(a.id)));
+      }
+      entries.dataset.catalogKind=kind;
       const slice=items.slice(0,state.limit);
       const grid=append&&entries.querySelector(".reward-grid");
 
@@ -438,8 +458,10 @@ window.GrowthView = (() => {
     if(root.isConnected&&options.ownership){
       options.ownership().then(value=>{
         if(!root.isConnected||!Array.isArray(value.achievements)||!Array.isArray(value.titles))return;
+        const focused=entries.contains(document.activeElement)?document.activeElement.closest("[data-reward-id]")?.dataset.rewardId:"";
         ownedRewards={achievements:new Set(value.achievements),titles:new Set(value.titles)};
-        markOwnership();
+        draw();
+        if(focused)entries.querySelector('[data-reward-id="'+CSS.escape(focused)+'"] summary')?.focus({preventScroll:true});
       }).catch(()=>{});
     }
     if(root.isConnected){
