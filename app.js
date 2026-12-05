@@ -337,6 +337,10 @@
   const perfPhase = name => window.__JROCK_PERF__?.(name);
   const publicReads = new Map(); // RAM only; authenticated entries are scoped by authVersion.
   const cloneReadData = value => value === undefined ? value : JSON.parse(JSON.stringify(value));
+  function cacheRead(key,data,ttl,day){
+    if(!publicReads.has(key)&&publicReads.size>=80)publicReads.delete(publicReads.keys().next().value);
+    publicReads.set(key,{data,until:Date.now()+ttl,day});
+  }
   const pendingReads = new Map();
   const readGenerations = new Map();
   let cacheGeneration = 0;
@@ -372,7 +376,7 @@
   function useCachedRead(entry,action){
     // Revision-aware cache never blocks a menu switch while a small version check is in flight.
     // If the endpoint is unsupported/offline, fall back to the finite TTL.
-    return Boolean(entry && (entry.until>Date.now() || revisionTracking&&revisionReadActions.has(action)&&Date.now()-lastRevisionSuccess<2*FIVE_MINUTES));
+    return Boolean(entry && (!entry.day || entry.day===today()) && (entry.until>Date.now() || revisionTracking&&revisionReadActions.has(action)&&Date.now()-lastRevisionSuccess<2*FIVE_MINUTES));
   }
   function readKey(action,data,mode){return JSON.stringify([S.authVersion,mode,action,Object.fromEntries(Object.entries(data).sort(([a],[b])=>a.localeCompare(b)))]);}
   function hasCachedRead(action,data={},mode="read"){return useCachedRead(publicReads.get(readKey(action,data,mode)),action);}
@@ -431,6 +435,7 @@
   const deferredRevisionRefresh=new Set();
   function flushRevisionRefresh(){if(!deferredRevisionRefresh.size||S.writing||dialog.open||S.revalidating)return;const changed=[...deferredRevisionRefresh];deferredRevisionRefresh.clear();onDataRevisionChanged(changed);}
   function invalidateReads(actions, keepHomeVideos = false) {
+    if(!actions || actions.includes("home") || actions.includes("myPage"))delete window.CONFIG?.takeMemberEntry;
     if (!actions) { homeSnapshot=null; cacheGeneration++; publicReads.clear(); pendingReads.clear(); return; }
     if (!keepHomeVideos && actions.includes("home") && homeSnapshot) {
       const members=homeSnapshot.members;
@@ -477,11 +482,21 @@
     }
     perfPhase("cache:miss:"+action);
     const generation = cacheGeneration, actionGeneration=readGenerations.get(action)||0;
+    const myGeneration=readGenerations.get("myPage")||0;
+    const summaryDay=action==="home" || (action==="myPage" && data.section==="summary") ? today() : undefined;
     const task = apiNetwork(action,data,mode).then(result => {
       if (ttl && generation === cacheGeneration && actionGeneration === (readGenerations.get(action)||0) && !result?.pending) {
-        if (publicReads.size >= 80) publicReads.delete(publicReads.keys().next().value);
+        if(action==="home" && !publicOnly && result?.my_summary){
+          const summary=result.my_summary;
+          delete result.my_summary;
+          const key=readKey("myPage",{year:summary.year,section:"summary",activity_summary:true},"member");
+          if(summary.member_id===S.memberId && !S.readOnly && myGeneration===(readGenerations.get("myPage")||0) &&
+            !pendingReads.has(key) && !useCachedRead(publicReads.get(key),"myPage")){
+            cacheRead(key,summary,privateTTL.myPage,summaryDay);
+          }
+        }
         // Callers receive copies; the cache can keep sole ownership of the fetch result.
-        publicReads.set(key,{data:result,until:Date.now()+ttl});
+        cacheRead(key,result,ttl,summaryDay);
       }
       return result;
     }).finally(() => { if (pendingReads.get(key) === task) pendingReads.delete(key); });
@@ -493,7 +508,12 @@
       throw new Error("config.js의 API_URL을 확인해주세요.");
     }
 
-    if(action==="home")data={...data,include_members:1,card_fields:1};
+    if(action==="home"){
+      const wantSummary=mode==="read" && S.memberToken && !S.readOnly &&
+        !hasCachedRead("myPage",myPageSummaryQuery(),"member") &&
+        !pendingReads.has(readKey("myPage",myPageSummaryQuery(),"member"));
+      data={...data,include_members:1,card_fields:1,...(wantSummary?{with_my_summary:1}:{})};
+    }
     if(action==="videos"&&String(data.paged)==="1"&&String(data.compact)==="1")data={...data,card_fields:1};
     const authVersion = S.authVersion;
     const useGet = mode === "public" || (mode === "read" && !S.memberToken);
@@ -532,13 +552,15 @@
         credentials: "omit"
       });
     } else {
-      response = await fetch(API_URL, {
+      const body=JSON.stringify({action,token,data});
+      const entry=window.CONFIG.takeMemberEntry?.(body);
+      response = (entry ? await entry : null) || await fetch(API_URL, {
         signal,
         method: "POST",
         headers: {
           "Content-Type": "text/plain;charset=UTF-8"
         },
-        body: JSON.stringify({ action, token, data }),
+        body,
         cache: "no-store",
         credentials: "omit",
         redirect: "follow"
@@ -1267,6 +1289,7 @@
         <div class="video-meta">
           ${visibilityIcon(video.visibility)}
           ${S.readOnly ? "" : likeButton("video", video)}
+          ${compactCard && Number.isSafeInteger(video.comment_count) ? `<span class="muted small" aria-label="댓글 ${video.comment_count}개">💬 ${video.comment_count}</span>` : ""}
         </div>
       </div>
     </article>`;
@@ -1301,7 +1324,6 @@
 
   const homeSummaryKey="jrock_home_monthly_public_v1";
   function storeHomeSummary(data) {
-    if(S.memberToken)return;
     const {year,month,completed_members:completed,total_members:total}=data;
     if(![year,month,completed,total].every(Number.isInteger)||completed<0||total<completed)return;
     try{
@@ -1312,20 +1334,77 @@
   function showHomePreview() {
     const period=today().slice(0,7);
     const month=new Date(period+"-01T00:00:00Z").toLocaleString("en",{month:"long",year:"numeric",timeZone:"UTC"}).toUpperCase();
-    let summary=null;
-    if(!S.memberToken)try{
-      const saved=JSON.parse(localStorage.getItem(homeSummaryKey));
-      const age=Date.now()-saved?.savedAt;
-      if(saved?.period===period&&age>=0&&age<300000&&Number.isInteger(saved.completed)&&
-        Number.isInteger(saved.total)&&saved.total>=saved.completed&&saved.completed>=0)summary=saved;
-    }catch(error){ /* Optional browser storage. */ }
+    const summary=window.CONFIG.savedHomeSummary?.();
     app.innerHTML=`<section class="home-preview">
       <span class="eyebrow">MONTHLY CHALLENGE</span>
       <h1 class="monthly-title">${esc(month)}</h1>
       <div class="monthly-summary"><span class="muted small">월간 과제 완료 현황</span>
-        <span role="status">${summary?`<strong>${summary.completed} / ${summary.total}</strong> <small class="muted"> · 갱신 중</small>`:"현황 확인 중…"}</span>
+        <span role="status" data-edge-home-summary>${summary?`<strong data-saved-home>${summary.completed} / ${summary.total}</strong> <small class="muted"> · ${esc(summary.asOf)} 기준 · 갱신 중</small>`:"현황 확인 중…"}</span>
       </div>
+      <div data-edge-home-stats></div>
     </section>`;
+  }
+
+  // Public-only, transient preview. Never populate authenticated caches or permissions.
+  const memberPreviewPending = new Map();
+  function memberPublicPreview(route, query) {
+    if (!S.memberToken || S.adminToken || S.readOnly) return Promise.resolve(null);
+    const authVersion=S.authVersion;
+    const url=new URL("https://jrock-api.lixooxila.workers.dev/api/"+route);
+    for(const [k,v] of Object.entries(query)) if(v!=="" && v!=null) url.searchParams.set(k,String(v));
+    const key=JSON.stringify([authVersion,url.href]);
+    if(memberPreviewPending.has(key))return memberPreviewPending.get(key);
+    const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),1500);
+    const task=fetch(url,{credentials:"omit",cache:"no-store",signal:controller.signal})
+      .then(r=>r.ok?r.json():null).then(x=>S.authVersion===authVersion&&x?.ok===true?x:null)
+      .catch(()=>null).finally(()=>{clearTimeout(timer);memberPreviewPending.delete(key);});
+    memberPreviewPending.set(key,task);return task;
+  }
+  function publicPreviewMarkup(markup){return `<div role="status" class="muted small">공개 데이터 미리보기 · 회원 정보 갱신 중…</div><div inert>${markup}</div>`;}
+  async function refreshEdgeHomePreview(version) {
+    if (S.memberToken || S.adminToken || S.readOnly) return;
+    const period = today().slice(0,7);
+    const cache = cacheGeneration;
+    const generation = readGenerations.get("home") || 0;
+    const target = app.querySelector("[data-edge-home-summary]");
+    if (!target) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1800);
+    try {
+      const response = await fetch("https://jrock-api.lixooxila.workers.dev/api/read-home?period=" + encodeURIComponent(period), {
+        credentials:"omit", cache:"no-store", signal:controller.signal
+      });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (data?.ok !== true || data.period !== period || !Number.isSafeInteger(data.completed) ||
+          !Number.isSafeInteger(data.total) || data.completed < 0 || data.total < data.completed) return;
+      if (S.memberToken || S.adminToken || S.readOnly || S.page !== "home" || version !== S.pageVersion || cache !== cacheGeneration ||
+          generation !== (readGenerations.get("home") || 0) || today().slice(0,7) !== period ||
+          app.querySelector("[data-edge-home-summary]") !== target) return;
+      target.innerHTML = `<strong>${data.completed} / ${data.total}</strong> <small class="muted"> · 갱신 중</small>`;
+      const bundle=data.bundle;
+      if(bundle && Array.isArray(bundle.home?.members) && Array.isArray(bundle.profiles) && revisionKeys.every(k=>typeof bundle.revisions?.[k]==="string")){
+        // Only render the edge preview while the original GAS request is pending.
+        // Full public cards are accepted only when the server enables the fence.
+        if(!revisions){revisions=Object.fromEntries(revisionKeys.map(k=>[k,bundle.revisions[k]]));lastRevisionCheck=Date.now();installPublicProfiles(bundle.profiles);}
+        const cards=bundle.recent_videos;
+        if(Array.isArray(cards)&&cards.length<=12&&cards.every(v=>v.visibility==='PUBLIC'&&typeof v.video_id==='string')){
+          const full={...bundle.home,recent_videos:cards};
+          seedMemberFilter(bundle.filter_members);
+          drawHome(full,version);homeSnapshot=full;storeHomeSummary(full);
+          // Do not seed long-lived VIDEO caches from the edge snapshot.
+          return true;
+        }
+        drawHome({...bundle.home,recent_videos:[],edgePending:true},version);
+        return false;
+      }
+      const s=data.stats, panel=app.querySelector("[data-edge-home-stats]");
+      if(panel && s && [s.on_time,s.late,s.paused,s.incomplete,s.review].every(n=>Number.isSafeInteger(n)&&n>=0) && s.on_time+s.late===data.completed && s.incomplete+s.review+data.completed===data.total){
+        panel.innerHTML=`<div class="stats-grid">${stat("완료",s.on_time,"green")}${stat("지각",s.late,"late")}${stat("미완료",s.incomplete)}${stat("휴식",s.paused,"paused")}</div>`;
+      }
+
+    } catch (error) { /* GAS remains the authoritative fallback. */ }
+    finally { clearTimeout(timer); }
   }
 
   async function refreshHome(version = S.pageVersion) {
@@ -1344,15 +1423,31 @@
       storeHomeSummary(data);
       seedVideoPageFromHome(data);
     } catch (error) {
-      if (request === homeRequest && version === S.pageVersion && homeRenderedVersion !== version) throw error;
+      if (request === homeRequest && version === S.pageVersion && (homeRenderedVersion !== version || !homeSnapshot)) throw error;
     }
   }
 
   async function homePage(version) {
     if(!homeSnapshot){
-      const refresh=refreshHome(version);
       showHomePreview();
-      return refresh;
+      const authVersion=S.authVersion;
+      if(S.memberToken&&!S.adminToken&&!S.readOnly){
+        const target=app.querySelector("[data-edge-home-summary]");
+        void memberPublicPreview("read-home",{period:today().slice(0,7)}).then(x=>{
+          if(!x||!target?.isConnected||version!==S.pageVersion||authVersion!==S.authVersion||!Number.isSafeInteger(x.completed)||!Number.isSafeInteger(x.total))return;
+          target.innerHTML=`<strong>${x.completed} / ${x.total}</strong> <small class="muted"> · 회원 정보 갱신 중</small>`;
+          const cards=x.bundle?.recent_videos;
+          if(Array.isArray(cards)&&cards.length<=12&&cards.every(v=>v.visibility==="PUBLIC")){
+            const panel=app.querySelector("[data-edge-home-stats]");
+            if(panel)panel.innerHTML=publicPreviewMarkup(videoGrid(cards,false,true));
+          }
+        });
+        return refreshHome(version);
+      }
+      const complete=await refreshEdgeHomePreview(version);
+      if(version!==S.pageVersion||authVersion!==S.authVersion||S.page!=="home")return;
+      if(complete)return;
+      return refreshHome(version);
     }
     const cached = hasCachedRead("home");
     perfPhase(cached ? "home:snapshot-hit" : "home:snapshot-stale");
@@ -1446,7 +1541,7 @@
         </details>
       `)}
 
-      ${section("RECENT VIDEOS", videoGrid(videos,false,true),
+      ${section("RECENT VIDEOS", data.edgePending ? `<p class="muted" role="status">영상 확인 중…</p>` : videoGrid(videos,false,true),
         button("전체 보기", "goVideo", "", "button-small button-outline")
       ).replace("<section ", "<section data-home-videos ")}
     `;
@@ -1455,7 +1550,7 @@
       summary: JSON.stringify([year,monthNumber,completed,total,rate,onTime,late,incomplete,paused]),
       members: JSON.stringify(members),
       challenges: JSON.stringify([year,monthNumber,members.map(({practice_count,...member})=>member)]),
-      videos: JSON.stringify(videos)
+      videos: JSON.stringify([Boolean(data.edgePending),videos])
     };
     const changed = key => fresh || values[key] !== homeBlocks[key];
     perfPhase("home:dom:start");
@@ -1628,6 +1723,33 @@
     return JSON.stringify([action,videoFilterEntries(filters)]);
   }
 
+  // Public archive only. Never send credentials or mix GAS and edge cursors.
+  async function readArchivePage(query) {
+    const cursor=String(query.cursor||"");
+    const edgeCursor=cursor.startsWith("edge:");
+    if(S.memberToken||S.adminToken||S.readOnly||(cursor&&!edgeCursor))return read("videos",query);
+    const auth=S.authVersion, generation=readGenerations.get("videos")||0;
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),1800);
+    try {
+      const url=new URL("https://jrock-api.lixooxila.workers.dev/api/read-videos");
+      for(const k of ["q","type","year","month","member_id"])if(query[k])url.searchParams.set(k,String(query[k]));
+      if(edgeCursor)url.searchParams.set("cursor",cursor.slice(5));
+      const response=await fetch(url,{credentials:"omit",cache:"no-store",signal:controller.signal});
+      if(!response.ok)throw new Error("edge unavailable");
+      const result=await response.json();
+      if(result?.ok!==true||!Array.isArray(result.videos)||result.videos.length>12||
+        !Number.isSafeInteger(result.total)||result.total<result.videos.length||typeof result.next_cursor!=="string"||
+        !result.videos.every(v=>v?.visibility==="PUBLIC"&&typeof v.video_id==="string"))throw new Error("edge response invalid");
+      if(auth!==S.authVersion||generation!==(readGenerations.get("videos")||0))throw new Error("영상 정보가 변경되었습니다.");
+      return {...result,next_cursor:result.next_cursor?"edge:"+result.next_cursor:""};
+    }catch(error){
+      if(auth!==S.authVersion||generation!==(readGenerations.get("videos")||0))throw error;
+      if(edgeCursor)throw new Error("영상 목록을 갱신하려면 필터를 다시 선택해주세요.");
+      return read("videos",query);
+    }finally{clearTimeout(timer);}
+  }
+
   function readVideoIndex(action, filters = {}) {
     const key = videoIndexKey(action,filters);
     const cached=videoIndexCache.get(key);
@@ -1637,7 +1759,8 @@
     const query=Object.fromEntries(videoFilterEntries(filters));
     if(action==="videos"&&String(query.paged)==="1"&&!query.cursor&&!videoIndexReadyForMembers())query.include_members=1;
     // Sort the final parameters as config.js does for the early request.
-    const request = read(action, Object.fromEntries(videoFilterEntries(query))).then(result=>{
+    const ordered=Object.fromEntries(videoFilterEntries(query));
+    const request = (action==="videos"?readArchivePage(ordered):read(action,ordered)).then(result=>{
       if(videoIndexCache.get(key)?.request===request){videoIndexCache.get(key).ready=true;if(action==="videos")seedMemberFilter(result?.filter_members);}
       return result;
     }).catch(error => {
@@ -1650,7 +1773,7 @@
 
   function videoIndexReadyForMembers(){return useCachedRead(videoIndexCache.get(videoIndexKey("members",{})),"members");}
   function seedMemberFilter(rows){
-    if(!Array.isArray(rows)||videoIndexReadyForMembers())return;
+    if(!Array.isArray(rows)||!rows.every(m=>typeof m?.member_id==="string"&&typeof m.nickname==="string"&&typeof m.activity_status==="string")||videoIndexReadyForMembers())return;
     videoIndexCache.set(videoIndexKey("members",{}),{request:Promise.resolve(rows),ready:true,until:Date.now()+FIVE_MINUTES});
   }
   function seedVideoPageFromHome(data) {
@@ -1757,7 +1880,16 @@
       videoFilters = filters;
       const key = videoIndexKey("videos",filters);
       if(!videoIndexReady(filters)) target.innerHTML=loading();
-      const result = await readVideoIndex("videos", filters);
+      let authoritativeDone=false;
+      const previewAuth=S.authVersion, previewGeneration=readGenerations.get("videos")||0;
+      if(!videoIndexReady(filters)&&S.memberToken&&!S.adminToken&&!S.readOnly){
+        const query=Object.fromEntries(Object.entries(filters).filter(([k])=>["q","type","year","month","member_id"].includes(k)));
+        void memberPublicPreview("read-videos",query).then(x=>{
+          if(authoritativeDone||!target.isConnected||version!==S.filterVersion||pageVersion!==S.pageVersion||previewAuth!==S.authVersion||previewGeneration!==(readGenerations.get("videos")||0))return;
+          if(Array.isArray(x?.videos)&&x.videos.length<=12&&x.videos.every(v=>v.visibility==="PUBLIC"))target.innerHTML=publicPreviewMarkup(videoGrid(x.videos,false,true));
+        });
+      }
+      const result = await readVideoIndex("videos", filters).finally(()=>{authoritativeDone=true;});
       const current = () => version === S.filterVersion && pageVersion === S.pageVersion;
       if (!current()) return;
 
@@ -2471,12 +2603,21 @@
      14. VIDEO DETAIL
   ================================================ */
 
+  async function edgePublicDetail(route,query,fallback){
+    if(S.memberToken||S.adminToken||S.readOnly)return fallback();
+    const auth=S.authVersion,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),1500);
+    try{const url=new URL("https://jrock-api.lixooxila.workers.dev/api/"+route);for(const [k,v] of Object.entries(query))url.searchParams.set(k,String(v));
+      const r=await fetch(url,{credentials:"omit",cache:"no-store",signal:controller.signal});if(!r.ok)throw Error("edge unavailable");const x=await r.json();
+      if(x.ok!==true||(route==="read-video"?(x.video?.visibility!=="PUBLIC"||x.video.video_id!==query.video_id):(x.video_id!==query.video_id||!Array.isArray(x.comments))))throw Error("edge invalid");
+      if(auth!==S.authVersion)throw Error("auth changed");return route==="read-video"?x.video:x;
+    }catch(e){if(auth!==S.authVersion)throw e;return fallback();}finally{clearTimeout(timer);}
+  }
   let publicVideoIntent=null;
   function warmPublicVideo(id) {
     const version=S.authVersion, generation=readGenerations.get("video")||0;
     const current=publicVideoIntent;
     if(current?.id===id&&current.version===version&&current.generation===generation&&Date.now()-current.started<2000)return current.promise;
-    const promise=api("video",{video_id:id,compact:1},"public");
+    const promise=edgePublicDetail("read-video",{video_id:id},()=>api("video",{video_id:id,compact:1},"public"));
     const intent={id,version,generation,started:Date.now(),promise};
     publicVideoIntent=intent;
     void promise.then(()=>{if(publicVideoIntent===intent)publicVideoIntent=null;},()=>{if(publicVideoIntent===intent)publicVideoIntent=null;});
@@ -2583,30 +2724,40 @@
     const version=showModal(knownPublic||commentFirst?"":loading());
     const videoGeneration=readGenerations.get("video")||0;
     if(knownPublic||commentFirst)mountVideoDetail(id,knownPublic?cached:null,focusComment);
+    let authoritativeDone=false;
     try{
       const query={video_id:id};
       let result;
+      if(knownPublic&&S.memberToken&&!S.adminToken&&!S.readOnly){
+        const authVersion=S.authVersion;
+        void memberPublicPreview("read-video",query).then(x=>{
+          if(authoritativeDone||version!==S.modalVersion||authVersion!==S.authVersion||videoGeneration!==(readGenerations.get("video")||0)||x?.video?.visibility!=="PUBLIC"||x.video.video_id!==str(id))return;
+          const target=modalContent.querySelector("[data-video-content]");
+          if(target)target.innerHTML=publicPreviewMarkup(videoDetailMarkup(x.video,false));
+        });
+      }
       if(knownPublic){
         try{
-          result=await warmPublicVideo(str(id));
+          result=S.memberToken?await read("video",query):await warmPublicVideo(str(id));
           publicVideoIntent=null;
         }catch(error){
           if(version!==S.modalVersion||!S.memberToken||error.message!=="영상을 찾을 수 없습니다.")throw error;
           result=await read("video",query);
         }
       }else result=await read("video",query);
+      authoritativeDone=true;
       if(version!==S.modalVersion)return;
       if(videoGeneration!==(readGenerations.get("video")||0))throw new Error("영상 정보가 변경되었습니다. 다시 열어주세요.");
       const video=result.video||result;
       if(!video?.video_id)throw new Error("영상을 찾을 수 없습니다.");
       if(knownPublic&&video.visibility==="PUBLIC"){
         video.like_count=video.like_count??cached.like_count;
-        video.liked_by_me=S.memberToken&&cached.liked_by_me===true;
+        if(!S.memberToken)video.liked_by_me=false;
       }
       rememberVideos([video]);
       if(!modalContent.querySelector("[data-video-content]"))mountVideoDetail(id,null,focusComment);
       modalContent.querySelector("[data-video-content]").innerHTML=videoDetailMarkup(video,true);
-    }catch(error){modalError(error,version);}
+    }catch(error){authoritativeDone=true;modalError(error,version);}
   }
 
   /* ================================================
@@ -2787,7 +2938,7 @@
 
   function readVideoComments(query) {
     if(S.memberToken)return member("getComments",query);
-    return api("publicComments",query,"public");
+    return edgePublicDetail("read-comments",query,()=>api("publicComments",query,"public"));
   }
 
   async function loadReplyDetails(panel,version,videoId) {
@@ -2831,8 +2982,17 @@
     const draft = preserveDraft ? captureCommentDraft() : null;
     const openParents=Array.from($("commentBody")?.querySelectorAll("[data-reply-parent][open]")||[],el=>el.dataset.replyParent);
 
+    let authoritativeDone=false;
+    const previewAuth=S.authVersion;
+    if(S.memberToken&&!S.adminToken&&!S.readOnly&&!preserveDraft&&!$("commentInput")&&S.videos.get(str(videoId))?.visibility==="PUBLIC"){
+      void memberPublicPreview("read-comments",commentListQuery(videoId,focusComment)).then(x=>{
+        if(authoritativeDone||version!==S.modalVersion||videoId!==S.videoId||previewAuth!==S.authVersion||generation!==(readGenerations.get("getComments")||0)||x?.video_id!==videoId||!Array.isArray(x.comments)||$("commentInput"))return;
+        const target=$("commentBody");
+        if(target)target.innerHTML=publicPreviewMarkup(x.comments.map(c=>commentHtml(c)).join("")||empty("댓글이 없습니다."));
+      });
+    }
     try {
-      const data = await readVideoComments(commentListQuery(videoId,focusComment));
+      const data = await readVideoComments(commentListQuery(videoId,focusComment)).finally(()=>{authoritativeDone=true;});
 
       if (
         version !== S.modalVersion ||
@@ -4554,7 +4714,8 @@
       switch (S.page) {
         case "home":
           await homePage(version);
-          if(version===S.pageVersion)prefetchVideoFromHome(version);
+          // Avoid speculative GAS video reads on anonymous HOME.
+          if(version===S.pageVersion && S.memberToken && !S.readOnly)prefetchVideoFromHome(version);
           break;
         case "mypage":
           await myPage(version);
@@ -4860,6 +5021,8 @@
       pollNotifications();
       scheduleProfiles();
     });
+    // The direct route has consumed its request synchronously; discard any unmatched entry.
+    delete window.CONFIG.takeMemberEntry;
     if(typeof MutationObserver!=="undefined"){
       new MutationObserver(records=>{
         if(records.some(r=>Array.from(r.addedNodes).some(n=>n.nodeType===1&&(n.matches?.("[data-member-profile]")||n.querySelector?.("[data-member-profile]")))))scheduleProfiles();
